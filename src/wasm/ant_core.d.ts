@@ -173,6 +173,14 @@ export class BrowserNetworkClient {
      */
     getPointer(address: string): Promise<any>;
     /**
+     * Join the room of the public file at `address`, so other clients reading
+     * it can serve this one, and this one them. Every read of the file does
+     * this itself; joining before a read gives the client time to meet the
+     * others first, so more of the file comes from them. Reads the file's
+     * DataMap, whose root names the room.
+     */
+    joinSwarm(address: string): Promise<void>;
+    /**
      * Construct a reusable client around stable WebRTC Direct seed addresses.
      */
     constructor(endpoints: any);
@@ -223,6 +231,20 @@ export class BrowserNetworkClient {
      * failure with an older proof, by this device's clock, says so.
      */
     storePaidPointer(record: Uint8Array, proof: Uint8Array, payment_network: any): Promise<any>;
+    /**
+     * The same, for each room this client is in now: `{ tag, ... }` per
+     * room, one room per file read lately. A read reports its file's room as
+     * `Swarm room <tag>` once it resolves the file, and every link of the
+     * room carries a data channel labelled `ant-swarm-<tag>`, so a page can
+     * tell which file each link and count belongs to.
+     */
+    swarmRoomStats(): any;
+    /**
+     * What this client fetched from and served to other clients reading the
+     * same files: records and bytes each way, records that failed their
+     * check, and the links and rooms open now.
+     */
+    swarmStats(): any;
     /**
      * Hand the pointer `owner_seed` controls over to the pointer at
      * `recipient`, for good, and pay for the final state. `options` is as
@@ -385,45 +407,48 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly __wbg_browsernetworkclient_free: (a: number, b: number) => void;
+    readonly browsernetworkclient_close: (a: number) => void;
+    readonly browsernetworkclient_connect: (a: number, b: number) => any;
+    readonly browsernetworkclient_createPointer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any, i: any, j: number) => any;
+    readonly browsernetworkclient_downloadPrivateFile: (a: number, b: any, c: number, d: number, e: number) => any;
+    readonly browsernetworkclient_downloadPublicFile: (a: number, b: any, c: number, d: number, e: number) => any;
+    readonly browsernetworkclient_findClosest: (a: number, b: number, c: number, d: number) => any;
+    readonly browsernetworkclient_getPointer: (a: number, b: number, c: number) => any;
+    readonly browsernetworkclient_joinSwarm: (a: number, b: number, c: number) => any;
+    readonly browsernetworkclient_new: (a: any) => [number, number, number];
+    readonly browsernetworkclient_openPrivateFile: (a: number, b: any, c: number, d: number) => any;
+    readonly browsernetworkclient_openPublicFile: (a: number, b: any, c: number, d: number) => any;
+    readonly browsernetworkclient_pointerFinality: (a: number, b: number, c: number) => any;
+    readonly browsernetworkclient_resolvePointer: (a: number, b: number, c: number) => any;
+    readonly browsernetworkclient_storePaidPointer: (a: number, b: number, c: number, d: number, e: number, f: any) => any;
+    readonly browsernetworkclient_swarmRoomStats: (a: number) => [number, number, number];
+    readonly browsernetworkclient_swarmStats: (a: number) => [number, number, number];
+    readonly browsernetworkclient_transferPointer: (a: number, b: number, c: number, d: number, e: number, f: any, g: any, h: number) => any;
+    readonly browsernetworkclient_updatePointer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any, i: any, j: number) => any;
+    readonly browsernetworkclient_uploadPublicFile: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any, i: any, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => any;
+    readonly browsernetworkclient_uploadRecords: (a: number, b: any, c: any, d: any, e: any, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => any;
+    readonly browsernetworkclient_uploadStagedPublicFile: (a: number, b: any, c: any, d: any, e: any, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => any;
+    readonly pointerAddress: (a: number, b: number) => [number, number, number, number];
+    readonly recoverPointerPayment: (a: number, b: number, c: any) => [number, number, number];
+    readonly __wbg_browserfileencryptor_free: (a: number, b: number) => void;
     readonly __wbg_browserfilereader_free: (a: number, b: number) => void;
+    readonly __wbg_browseriterativelookup_free: (a: number, b: number) => void;
+    readonly browserfileencryptor_finish: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly browserfileencryptor_new: (a: number, b: any) => [number, number, number];
+    readonly browserfileencryptor_nextRecord: (a: number) => [number, number, number];
     readonly browserfilereader_close: (a: number) => void;
     readonly browserfilereader_contentType: (a: number) => [number, number];
     readonly browserfilereader_name: (a: number) => [number, number];
     readonly browserfilereader_pipeTo: (a: number, b: any, c: number) => any;
     readonly browserfilereader_readRange: (a: number, b: number, c: number) => any;
     readonly browserfilereader_size: (a: number) => number;
-    readonly __wbg_browsernetworkclient_free: (a: number, b: number) => void;
-    readonly browsernetworkclient_close: (a: number) => void;
-    readonly browsernetworkclient_connect: (a: number, b: number) => any;
-    readonly browsernetworkclient_downloadPrivateFile: (a: number, b: any, c: number, d: number, e: number) => any;
-    readonly browsernetworkclient_downloadPublicFile: (a: number, b: any, c: number, d: number, e: number) => any;
-    readonly browsernetworkclient_findClosest: (a: number, b: number, c: number, d: number) => any;
-    readonly browsernetworkclient_new: (a: any) => [number, number, number];
-    readonly browsernetworkclient_openPrivateFile: (a: number, b: any, c: number, d: number) => any;
-    readonly browsernetworkclient_openPublicFile: (a: number, b: any, c: number, d: number) => any;
-    readonly browsernetworkclient_uploadPublicFile: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any, i: any, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => any;
-    readonly browsernetworkclient_uploadRecords: (a: number, b: any, c: any, d: any, e: any, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => any;
-    readonly browsernetworkclient_uploadStagedPublicFile: (a: number, b: any, c: any, d: any, e: any, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => any;
-    readonly browsernetworkclient_createPointer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any, i: any, j: number) => any;
-    readonly browsernetworkclient_getPointer: (a: number, b: number, c: number) => any;
-    readonly browsernetworkclient_pointerFinality: (a: number, b: number, c: number) => any;
-    readonly browsernetworkclient_reconcileFailedUploadPayment: (a: number, b: number, c: number, d: any, e: any) => any;
-    readonly browsernetworkclient_resolvePointer: (a: number, b: number, c: number) => any;
-    readonly browsernetworkclient_storePaidPointer: (a: number, b: number, c: number, d: number, e: number, f: any) => any;
-    readonly browsernetworkclient_transferPointer: (a: number, b: number, c: number, d: number, e: number, f: any, g: any, h: number) => any;
-    readonly browsernetworkclient_updatePointer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any, i: any, j: number) => any;
-    readonly pointerAddress: (a: number, b: number) => [number, number, number, number];
-    readonly recoverPointerPayment: (a: number, b: number, c: any) => [number, number, number];
-    readonly __wbg_browserfileencryptor_free: (a: number, b: number) => void;
-    readonly __wbg_browseriterativelookup_free: (a: number, b: number) => void;
-    readonly browserfileencryptor_finish: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
-    readonly browserfileencryptor_new: (a: number, b: any) => [number, number, number];
-    readonly browserfileencryptor_nextRecord: (a: number) => [number, number, number];
     readonly browseriterativelookup_addCandidates: (a: number, b: any) => [number, number];
     readonly browseriterativelookup_new: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly browseriterativelookup_queriedPeers: (a: number) => [number, number, number];
     readonly browseriterativelookup_results: (a: number) => [number, number, number];
     readonly browseriterativelookup_run: (a: number, b: any) => any;
+    readonly browsernetworkclient_reconcileFailedUploadPayment: (a: number, b: number, c: number, d: any, e: any) => any;
     readonly contentAddress: (a: number, b: number) => [number, number];
     readonly createFileLink: (a: number, b: number) => [number, number, number, number];
     readonly createManifest: (a: any) => [number, number, number];
@@ -466,8 +491,9 @@ export interface InitOutput {
     readonly wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke___wasm_bindgen_75c5b43bb1a48c51___JsValue__core_608f92abc48d28da___result__Result_____wasm_bindgen_75c5b43bb1a48c51___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke___js_sys_2246999dfd1b0ec1___Function_fn_wasm_bindgen_75c5b43bb1a48c51___JsValue_____wasm_bindgen_75c5b43bb1a48c51___sys__Undefined___js_sys_2246999dfd1b0ec1___Function_fn_wasm_bindgen_75c5b43bb1a48c51___JsValue_____wasm_bindgen_75c5b43bb1a48c51___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke___wasm_bindgen_75c5b43bb1a48c51___JsValue__js_sys_2246999dfd1b0ec1___Promise__true_: (a: number, b: number, c: any) => any;
-    readonly wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke___web_sys_cf41ac41ed313200___features__gen_MessageEvent__MessageEvent______true_: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke___web_sys_cf41ac41ed313200___features__gen_MessageEvent__MessageEvent______true__3: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke___wasm_bindgen_75c5b43bb1a48c51___JsValue______true_: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke___wasm_bindgen_75c5b43bb1a48c51___JsValue______true__3: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke___wasm_bindgen_75c5b43bb1a48c51___JsValue______true__4: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke_______true_: (a: number, b: number) => void;
     readonly wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke_______true__1_: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
