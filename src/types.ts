@@ -192,6 +192,110 @@ export type FailedPaymentResolution =
   | { readonly status: "notSubmitted"; readonly evidence: Readonly<Record<string, unknown>> }
   | { readonly status: "reverted"; readonly transactionHashes: readonly string[]; readonly evidence: Readonly<Record<string, unknown>> };
 
+/**
+ * What this client's swarm has spent finding other readers of the files it
+ * reads and linking to them, since it connected: its requests to the nodes
+ * that host rooms, and each step of the connections they led to.
+ */
+export interface SwarmDiscoveryStats {
+  /** Lookups for a room's rendezvous nodes. */
+  readonly lookups: number;
+  /** Announces sent to rendezvous nodes. */
+  readonly announces: number;
+  /** Announces that failed, timed out or were refused. */
+  readonly announcesFailed: number;
+  /** Of those, announces that had no reply in time. */
+  readonly announcesTimedOut: number;
+  /** Of those, announces the node refused or found malformed. */
+  readonly announcesRefused: number;
+  /** Bytes of the swarm requests sent to rendezvous nodes. */
+  readonly bytesSent: number;
+  /** Bytes of the session descriptions and STUN server names in their replies. */
+  readonly bytesReceived: number;
+  /** Offers made for other members. */
+  readonly offersMade: number;
+  /** Of those, offers a node handed on. */
+  readonly offersDelivered: number;
+  /** Offers other members made this client. */
+  readonly offersReceived: number;
+  /** Answers to those a node took. */
+  readonly answersSent: number;
+  /** Answers to this client's offers. */
+  readonly answersReceived: number;
+  /** Data channels to other members that opened. */
+  readonly channelsOpened: number;
+  /** Links whose peer proved itself. */
+  readonly linksProven: number;
+  /** Links given up before their peer proved itself. */
+  readonly linksFailed: number;
+}
+
+/**
+ * What this client fetched from and served to other readers of the same files
+ * since it connected. Every record from a peer is checked against its address
+ * before use; one that fails is fetched from nodes instead.
+ */
+export interface SwarmStats {
+  /** Records other readers sent this client, each checked. */
+  readonly recordsFromPeers: number;
+  /** Their bytes. */
+  readonly bytesFromPeers: number;
+  /** Records peers sent that failed the check, and were fetched from nodes. */
+  readonly recordsRejected: number;
+  /** Asks a peer answered it was too busy for. */
+  readonly asksBusy: number;
+  /** Asks a peer answered it no longer held the record for. */
+  readonly asksMissing: number;
+  /** Asks that failed: the link closed, or the record ran out of time. */
+  readonly asksFailed: number;
+  /** Records this client sent to other readers. */
+  readonly recordsServed: number;
+  /** Their bytes. */
+  readonly bytesServed: number;
+  /** Links to other readers open now. */
+  readonly links: number;
+  /** Rooms this client is in now, one per file read lately. */
+  readonly rooms: number;
+  readonly discovery: SwarmDiscoveryStats;
+}
+
+/** One open link of a room and the peer it reaches. */
+export interface SwarmLinkPeer {
+  /** This client's DTLS fingerprint on the link's connection (`sha-256 AB:CD:...`). */
+  readonly fingerprint: string;
+  /**
+   * The peer, by a name that holds in this room only: the same reader met in
+   * two rooms has two unrelated names. Two links to one peer name it once.
+   */
+  readonly peer: string;
+}
+
+/** What this client's membership of one room fetched from and served to its other members. */
+export interface SwarmRoomStats {
+  /**
+   * The room's tag: a read reports `Swarm room <tag>` when it resolves its
+   * file, and each of the room's links carries a data channel labelled
+   * `ant-swarm-<tag>`.
+   */
+  readonly tag: string;
+  /** Records other members sent this client, each checked. */
+  readonly recordsFromPeers: number;
+  /** Their bytes. */
+  readonly bytesFromPeers: number;
+  /** Records members sent that failed the check. */
+  readonly recordsRejected: number;
+  /** Records this client sent to the room's members. */
+  readonly recordsServed: number;
+  /** Their bytes. */
+  readonly bytesServed: number;
+  /** The room's links open now. */
+  readonly links: number;
+  /** This client's DTLS fingerprint on each proven link's connection. */
+  readonly openLinks: readonly string[];
+  /** The peer at the other end of each of those links. */
+  readonly openLinkPeers: readonly SwarmLinkPeer[];
+}
+
 export interface FailedUploadPaymentOptions {
   /**
    * Verify the original wallet/network without submitting. Prove the wallet never
@@ -213,7 +317,8 @@ export type Operation =
   | "pointer"
   | "save"
   | "open-file"
-  | "media";
+  | "media"
+  | "swarm";
 
 /** Phases are SDK boundaries; core diagnostic messages do not imply byte completion. */
 export type ProgressPhase =

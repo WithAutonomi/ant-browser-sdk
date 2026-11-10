@@ -92,6 +92,12 @@ export interface RawNetworkClient {
     paymentMode?: string,
     payForMerkle?: (...args: unknown[]) => Promise<unknown>,
   ): Promise<unknown>;
+  /** Join the room of the public file at `address` (hex); reads join their file's room themselves. */
+  joinSwarm(address: string): Promise<void>;
+  /** The core's `SwarmStats`, snake_case. */
+  swarmStats(): unknown;
+  /** The core's `RoomStats` of each room the client is in now, snake_case. */
+  swarmRoomStats(): unknown;
   close(): void;
   free(): void;
 }

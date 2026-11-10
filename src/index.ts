@@ -80,6 +80,10 @@ export type {
   UploadVisibility,
   VerifiedStorageQuote,
   WasmSource,
+  SwarmStats,
+  SwarmDiscoveryStats,
+  SwarmRoomStats,
+  SwarmLinkPeer,
 } from "./types.js";
 
 export { storedUploadCheckpoints } from "./internal/record-store.js";

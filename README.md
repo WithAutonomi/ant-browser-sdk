@@ -22,6 +22,8 @@ with them directly.
 - A wallet-independent `PaymentProvider` interface
 - Explicit quote review before wallet payment
 - Bounded random-access reads and seekable `<video>` or `<audio>` sources
+- Sharing a file's records with its other readers over WebRTC, where the nodes
+  host swarm rooms, with every record checked and the nodes as the last seed
 - Stable SDK error codes and operation-level progress events
 
 ## Installation
@@ -1006,6 +1008,54 @@ accepts sizes and offsets through `Number.MAX_SAFE_INTEGER`. Deploy the updated
 service worker with the SDK to remove the previous 1 GB media limit. Browser
 media support, storage and resident DataMap memory remain practical constraints.
 
+## Sharing with other readers
+
+Readers of the same file share its records, BitTorrent style (ant-node
+[ADR-0026](https://github.com/grumbach/ant-node/blob/feat/peer-swarm/docs/adr/ADR-0026-clients-share-records-nodes-introduce-them.md),
+ant-client [#244](https://github.com/WithAutonomi/ant-client/pull/244)). Every
+download, stream and reader joins its file's swarm room, as soon as it has the
+file's root map, at the closest nodes that host rooms; they introduce the file's
+other readers and stay the last seed. The client links to those readers over
+WebRTC data channels and takes records they hold beside the nodes, never
+instead of them: a reader keeps a read while it is on pace to finish within
+about as long as the nodes take, then the nodes are read too, and the first
+record that checks against its address wins. While its own fetches run, the
+client sends the room's other readers the records it holds, one at a time.
+
+Sharing needs nothing from the application and is on for every client. On a
+network whose nodes host no rooms, such as mainnet until nodes that host them
+run there, reads take records from the nodes alone, as before: the client still
+connects to a file's closest nodes to learn from their greeting that they host
+no rooms, and sends them no swarm request. Sharing has a cost to weigh before
+deploying an application:
+
+- The file's other readers learn that this browser is reading it, and the
+  public address its WebRTC links come from. Local addresses are offered only
+  where the nodes and the browser reach each other at local addresses, such as
+  a test network or a LAN deployment.
+- The browser sends records it holds to the file's other readers while it reads
+  the file.
+
+`client.joinSwarm(file)` joins a public file's room before a read, giving the
+client time to meet the others first, so more of the file comes from them.
+`client.swarmStats()` reports what this client fetched from and served to
+other readers since it connected, and what finding them took;
+`client.swarmRoomStats()` reports the same per room, with each open link and
+the peer it reaches. Both return frozen snapshots.
+
+```ts
+await client.joinSwarm(address);
+const result = await client.download(address);
+const { recordsFromPeers, bytesFromPeers, recordsServed } = client.swarmStats();
+for (const room of client.swarmRoomStats()) {
+  console.log(room.tag, room.links, room.openLinkPeers.length);
+}
+```
+
+A join that fails rejects with `SWARM_FAILED`; reads do not depend on it. A
+read reports `Swarm room <tag>` in its progress once it resolves its file, and
+the room's links carry data channels labelled `ant-swarm-<tag>`.
+
 ## Public metadata names
 
 SDK metadata uses camelCase throughout, including `contentType`, `dataMapSize`,
@@ -1030,7 +1080,11 @@ payment pools are collected afterwards, with their own current-batch progress.
 `Quoted record`, `Already present record`, and `Stored new record` carry stable
 record indices, which may arrive out of order; their numerators are not counts.
 Full-file downloads emit `Downloaded chunk completed/total` after verified
-record fetches; final reconstruction and file verification still follow.
+record fetches, each followed by who served the chunk and the GETs it cost:
+`from <node id> after <n> attempts`, where the node id is 64 lowercase hex
+characters, or `from cache` or `from a reader` (another reader of the file,
+when the nodes host swarm rooms). Final reconstruction and file verification
+still follow.
 Core diagnostic messages remain text, separate from the SDK's structured phase
 counters. Applications should not infer byte completion from lookup diagnostics.
 Merkle payment review and confirmed/reused payment receipts have explicit SDK
@@ -1214,6 +1268,8 @@ and traffic policy remain deployment responsibilities.
 | `client.downloadAndSave()` | Download and open a browser save flow |
 | `client.openFile()` | Create a bounded random-access reader for a file or manifest entry |
 | `client.createMediaSource()` | Create a seekable media URL through a service worker for a file or manifest entry |
+| `client.joinSwarm()` | Join a public file's swarm room before reading it |
+| `client.swarmStats()` / `swarmRoomStats()` | Inspect what this client fetched from and served to other readers |
 | `client.setPaymentProvider()` | Replace the default provider for future uploads |
 | `client.onProgress()` | Subscribe to progress and receive an unsubscribe function |
 | `client.close()` | Release client-owned network and media resources |

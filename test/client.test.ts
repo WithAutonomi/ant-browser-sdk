@@ -44,6 +44,9 @@ const state = vi.hoisted(() => ({
     reconcileFailedUploadPayment: ReturnType<typeof vi.fn>;
     getPointer: ReturnType<typeof vi.fn>;
     createPointer: ReturnType<typeof vi.fn>;
+    joinSwarm: ReturnType<typeof vi.fn>;
+    swarmStats: ReturnType<typeof vi.fn>;
+    swarmRoomStats: ReturnType<typeof vi.fn>;
   }>,
 }));
 
@@ -61,6 +64,9 @@ vi.mock("../src/internal/runtime.js", () => {
     reconcileFailedUploadPayment = vi.fn();
     getPointer = vi.fn();
     createPointer = vi.fn();
+    joinSwarm = vi.fn(async () => undefined);
+    swarmStats = vi.fn();
+    swarmRoomStats = vi.fn(() => []);
 
     constructor(endpoints: unknown) {
       this.endpoints = endpoints;
@@ -1696,4 +1702,87 @@ it("settles and persists a submitted pointer payment when the client closes", as
   expect(raw.closed).toBe(true);
   expect(raw.freed).toBe(true);
   expect(JSON.parse(checkpoint.mock.calls.at(-1)![0])).toMatchObject({ paid: { record: "AQ==", proof: "Ag==" } });
+});
+
+describe("swarm", () => {
+  // The core's SwarmStats and RoomStats (ant-core src/swarm), as the WASM serialises them.
+  const coreDiscovery = {
+    lookups: 1, announces: 2, announces_failed: 3, announces_timed_out: 4, announces_refused: 5,
+    bytes_sent: 6, bytes_received: 7, offers_made: 8, offers_delivered: 9, offers_received: 10,
+    answers_sent: 11, answers_received: 12, channels_opened: 13, links_proven: 14, links_failed: 15,
+  };
+  const coreStats = {
+    records_from_peers: 16, bytes_from_peers: 17, records_rejected: 18, asks_busy: 19, asks_missing: 20,
+    asks_failed: 21, records_served: 22, bytes_served: 23, links: 24, rooms: 25, discovery: coreDiscovery,
+  };
+  const coreRoom = {
+    tag: "ab12", records_from_peers: 26, bytes_from_peers: 27, records_rejected: 28, records_served: 29,
+    bytes_served: 30, links: 31, open_links: ["sha-256 AB:CD"], open_link_peers: [{ fingerprint: "sha-256 AB:CD", peer: "ef34" }],
+  };
+
+  it("reports the swarm's totals with every core counter, in camelCase, frozen", async () => {
+    const client = await AutonomiClient.connect(endpoint);
+    state.networks[0]!.swarmStats.mockReturnValue(coreStats);
+    const stats = client.swarmStats();
+    expect(stats).toEqual({
+      recordsFromPeers: 16, bytesFromPeers: 17, recordsRejected: 18, asksBusy: 19, asksMissing: 20,
+      asksFailed: 21, recordsServed: 22, bytesServed: 23, links: 24, rooms: 25,
+      discovery: {
+        lookups: 1, announces: 2, announcesFailed: 3, announcesTimedOut: 4, announcesRefused: 5,
+        bytesSent: 6, bytesReceived: 7, offersMade: 8, offersDelivered: 9, offersReceived: 10,
+        answersSent: 11, answersReceived: 12, channelsOpened: 13, linksProven: 14, linksFailed: 15,
+      },
+    });
+    expect(Object.isFrozen(stats)).toBe(true);
+    expect(Object.isFrozen(stats.discovery)).toBe(true);
+    client.close();
+  });
+
+  it("reports each room's counts, links and the peers they reach", async () => {
+    const client = await AutonomiClient.connect(endpoint);
+    state.networks[0]!.swarmRoomStats.mockReturnValue([coreRoom]);
+    const rooms = client.swarmRoomStats();
+    expect(rooms).toEqual([{
+      tag: "ab12", recordsFromPeers: 26, bytesFromPeers: 27, recordsRejected: 28, recordsServed: 29,
+      bytesServed: 30, links: 31, openLinks: ["sha-256 AB:CD"], openLinkPeers: [{ fingerprint: "sha-256 AB:CD", peer: "ef34" }],
+    }]);
+    expect(Object.isFrozen(rooms)).toBe(true);
+    expect(Object.isFrozen(rooms[0]!.openLinkPeers[0])).toBe(true);
+    client.close();
+  });
+
+  it("joins a public file's room by address or by file and reports the operation", async () => {
+    const events: Array<{ operation: string; status: string }> = [];
+    const client = await AutonomiClient.connect(endpoint);
+    const raw = state.networks[0]!;
+    await expect(client.joinSwarm(`0x${file.address.toUpperCase()}`, { onProgress: (event) => events.push(event) })).resolves.toBeUndefined();
+    await client.joinSwarm(file);
+    expect(raw.joinSwarm.mock.calls).toEqual([[file.address], [file.address]]);
+    expect(events.at(-1)).toMatchObject({ operation: "swarm", status: "succeeded" });
+    client.close();
+  });
+
+  it("fails a join with SWARM_FAILED, keeps its cause, and honours cancellation", async () => {
+    const client = await AutonomiClient.connect(endpoint);
+    const raw = state.networks[0]!;
+    const cause = new Error("no node hosts rooms");
+    raw.joinSwarm.mockRejectedValueOnce(cause);
+    await expect(client.joinSwarm(file.address)).rejects.toMatchObject({ code: "SWARM_FAILED", cause });
+    const controller = new AbortController();
+    controller.abort();
+    await expect(client.joinSwarm(file.address, { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
+    expect(raw.joinSwarm).toHaveBeenCalledOnce();
+    client.close();
+  });
+
+  it("refuses every swarm call once the client is closed", async () => {
+    const client = await AutonomiClient.connect(endpoint);
+    const raw = state.networks[0]!;
+    client.close();
+    expect(() => client.swarmStats()).toThrow(expect.objectContaining({ code: "CLIENT_CLOSED" }));
+    expect(() => client.swarmRoomStats()).toThrow(expect.objectContaining({ code: "CLIENT_CLOSED" }));
+    await expect(client.joinSwarm(file.address)).rejects.toMatchObject({ code: "CLIENT_CLOSED" });
+    expect(raw.swarmStats).not.toHaveBeenCalled();
+    expect(raw.joinSwarm).not.toHaveBeenCalled();
+  });
 });

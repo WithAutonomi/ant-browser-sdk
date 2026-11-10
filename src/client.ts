@@ -5,7 +5,9 @@ import { saveUploadCheckpoint } from "./internal/record-store.js";
 import { assertFileSize, SDK_LIMITS } from "./limits.js";
 import {
   coreFileReference, corePrivateFile, helloFromCore, isPrivateFile, lookupFromCore, nodeFromCore, privateFileFromCore, publicFileFromCore,
+  swarmRoomStatsFromCore, swarmStatsFromCore,
   type CoreHelloInfo, type CoreLookupResult, type CoreNetworkNode, type CorePublicFile, type CoreRecordBatchResult,
+  type CoreSwarmRoomStats, type CoreSwarmStats,
 } from "./internal/protocol.js";
 import { AutonomiError, UploadError, wrapError } from "./errors.js";
 import { createPublicFileReader, type PublicFileReader } from "./file-reader.js";
@@ -52,6 +54,8 @@ import type {
   SaveOptions,
   SaveResult,
   ResumeUploadOptions,
+  SwarmRoomStats,
+  SwarmStats,
   UploadRecovery,
   UploadOptions,
   UploadResult,
@@ -926,6 +930,53 @@ export class AutonomiClient {
     }
   }
 
+  /**
+   * Join the swarm room of the public file at `file`, so other readers of the
+   * file can serve this client and it them. Every read of a file joins its
+   * room by itself; joining first gives the client time to meet the others
+   * before it reads, so more of the file comes from them. Joining reads the
+   * file's DataMap and asks the nodes that host the room; a network whose
+   * nodes host no rooms leaves reads on the nodes alone.
+   */
+  async joinSwarm(file: string | PublicFile, options: OperationOptions = {}): Promise<void> {
+    const operation = this.#startOperation(options);
+    this.#reporter("swarm", options.onProgress, operation);
+    try {
+      this.#assertOpen();
+      throwIfAborted(operation.signal);
+      const address = normalizeAddress(typeof file === "string" ? file : file.address);
+      await abortable(this.#withNetwork((network) => network.joinSwarm(address)), operation.signal);
+    } catch (error) {
+      const failure = isAbort(error, operation.signal) ? error : wrapError("SWARM_FAILED", "Could not join the file's swarm", error);
+      operation.fail(failure);
+      throw failure;
+    } finally { operation.finish(); }
+  }
+
+  /**
+   * What this client fetched from and served to other readers of the same
+   * files since it connected, and what finding them took. A snapshot: call
+   * again for current figures.
+   */
+  swarmStats(): SwarmStats {
+    this.#assertOpen();
+    try {
+      return snapshot(swarmStatsFromCore(this.#network.swarmStats() as CoreSwarmStats));
+    } catch (error) {
+      throw wrapError("SWARM_FAILED", "Could not read the swarm's statistics", error);
+    }
+  }
+
+  /** The same, for each room this client is in now: one per file read lately. */
+  swarmRoomStats(): readonly SwarmRoomStats[] {
+    this.#assertOpen();
+    try {
+      return snapshot((this.#network.swarmRoomStats() as CoreSwarmRoomStats[]).map(swarmRoomStatsFromCore));
+    } catch (error) {
+      throw wrapError("SWARM_FAILED", "Could not read the swarm's room statistics", error);
+    }
+  }
+
   /** Close WebRTC associations, readers owned by media sources, and caches. */
   close(): void {
     if (this.#closed) return;
@@ -1011,6 +1062,7 @@ export class AutonomiClient {
       "stream-and-save": "saving", pointer: "opening",
       connect: "connecting", lookup: "lookup", upload: "preparing",
       download: "downloading", "open-file": "opening", media: "media", "download-and-save": "downloading", save: "saving",
+      swarm: "connecting",
     } as const;
     const report = progressReporter(operation, scope.id, phases[operation], (event) => {
       this.#notify(local, event);

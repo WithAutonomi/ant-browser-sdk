@@ -2,7 +2,7 @@ import { gunzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
-import { corePublicFile, publicFileFromCore } from "../src/internal/protocol.js";
+import { corePublicFile, publicFileFromCore, swarmStatsFromCore, type CoreSwarmStats } from "../src/internal/protocol.js";
 import { encryptPublicFile, parseBrowserManifest } from "../src/wasm/ant_core.js";
 import * as wasmBindings from "../src/wasm/ant_core.js";
 import { AutonomiClient, getNetworkDefaults, initializeWasm, SDK_LIMITS } from "../src/index.js";
@@ -256,3 +256,32 @@ function planField(plan: Uint8Array, key: string): number {
   }
   throw new Error(`The plan has no ${key} field`);
 }
+
+it("reports the packaged core's swarm statistics with exactly the fields the SDK maps", async () => {
+  await initializeWasm(await readFile(new URL("../src/wasm/ant_core_bg.wasm", import.meta.url)));
+  const raw = new (getBindings().BrowserNetworkClient)([{ multiaddr: endpoint("ab".repeat(32), 0xbb) }]);
+  const zeros = (keys: string[]) => Object.fromEntries(keys.map((key) => [key, 0]));
+  try {
+    expect(raw.joinSwarm).toBeTypeOf("function");
+    const core = raw.swarmStats() as CoreSwarmStats;
+    // A client that has read nothing: every counter zero, and no field the SDK does not map.
+    expect(core).toEqual({
+      ...zeros(["records_from_peers", "bytes_from_peers", "records_rejected", "asks_busy", "asks_missing",
+        "asks_failed", "records_served", "bytes_served", "links", "rooms"]),
+      discovery: zeros(["lookups", "announces", "announces_failed", "announces_timed_out", "announces_refused",
+        "bytes_sent", "bytes_received", "offers_made", "offers_delivered", "offers_received", "answers_sent",
+        "answers_received", "channels_opened", "links_proven", "links_failed"]),
+    });
+    expect(swarmStatsFromCore(core)).toEqual({
+      ...zeros(["recordsFromPeers", "bytesFromPeers", "recordsRejected", "asksBusy", "asksMissing",
+        "asksFailed", "recordsServed", "bytesServed", "links", "rooms"]),
+      discovery: zeros(["lookups", "announces", "announcesFailed", "announcesTimedOut", "announcesRefused",
+        "bytesSent", "bytesReceived", "offersMade", "offersDelivered", "offersReceived", "answersSent",
+        "answersReceived", "channelsOpened", "linksProven", "linksFailed"]),
+    });
+    expect(raw.swarmRoomStats()).toEqual([]);
+  } finally {
+    raw.close();
+    raw.free();
+  }
+});

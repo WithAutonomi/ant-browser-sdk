@@ -1,6 +1,7 @@
 import { AutonomiError } from "../errors.js";
 import type {
   HelloInfo, LookupFailure, LookupResult, NetworkNode, PaymentNetwork, PrivateFile, PrivateFileReference, PublicFile,
+  SwarmDiscoveryStats, SwarmRoomStats, SwarmStats,
 } from "../types.js";
 
 /** Rust/WASM wire representations stay private to the SDK. */
@@ -131,4 +132,53 @@ export function nodeFromCore(node: CoreNetworkNode): NetworkNode {
 
 export function lookupFromCore(result: CoreLookupResult): LookupResult {
   return { nodes: result.nodes.map(nodeFromCore), queried: [...result.queried], failures: result.failures.map((failure) => ({ ...failure })) };
+}
+
+/** ant-core's `DiscoveryStats`, as the WASM serialises it. */
+export interface CoreSwarmDiscoveryStats {
+  lookups: number; announces: number; announces_failed: number; announces_timed_out: number; announces_refused: number;
+  bytes_sent: number; bytes_received: number; offers_made: number; offers_delivered: number; offers_received: number;
+  answers_sent: number; answers_received: number; channels_opened: number; links_proven: number; links_failed: number;
+}
+
+/** ant-core's `SwarmStats`. */
+export interface CoreSwarmStats {
+  records_from_peers: number; bytes_from_peers: number; records_rejected: number; asks_busy: number; asks_missing: number;
+  asks_failed: number; records_served: number; bytes_served: number; links: number; rooms: number;
+  discovery: CoreSwarmDiscoveryStats;
+}
+
+/** ant-core's `RoomStats`. */
+export interface CoreSwarmRoomStats {
+  tag: string; records_from_peers: number; bytes_from_peers: number; records_rejected: number; records_served: number;
+  bytes_served: number; links: number; open_links: string[]; open_link_peers: Array<{ fingerprint: string; peer: string }>;
+}
+
+function discoveryFromCore(stats: CoreSwarmDiscoveryStats): SwarmDiscoveryStats {
+  return {
+    lookups: stats.lookups, announces: stats.announces, announcesFailed: stats.announces_failed,
+    announcesTimedOut: stats.announces_timed_out, announcesRefused: stats.announces_refused,
+    bytesSent: stats.bytes_sent, bytesReceived: stats.bytes_received, offersMade: stats.offers_made,
+    offersDelivered: stats.offers_delivered, offersReceived: stats.offers_received, answersSent: stats.answers_sent,
+    answersReceived: stats.answers_received, channelsOpened: stats.channels_opened, linksProven: stats.links_proven,
+    linksFailed: stats.links_failed,
+  };
+}
+
+export function swarmStatsFromCore(stats: CoreSwarmStats): SwarmStats {
+  return {
+    recordsFromPeers: stats.records_from_peers, bytesFromPeers: stats.bytes_from_peers,
+    recordsRejected: stats.records_rejected, asksBusy: stats.asks_busy, asksMissing: stats.asks_missing,
+    asksFailed: stats.asks_failed, recordsServed: stats.records_served, bytesServed: stats.bytes_served,
+    links: stats.links, rooms: stats.rooms, discovery: discoveryFromCore(stats.discovery),
+  };
+}
+
+export function swarmRoomStatsFromCore(room: CoreSwarmRoomStats): SwarmRoomStats {
+  return {
+    tag: room.tag, recordsFromPeers: room.records_from_peers, bytesFromPeers: room.bytes_from_peers,
+    recordsRejected: room.records_rejected, recordsServed: room.records_served, bytesServed: room.bytes_served,
+    links: room.links, openLinks: [...room.open_links],
+    openLinkPeers: room.open_link_peers.map((link) => ({ fingerprint: link.fingerprint, peer: link.peer })),
+  };
 }

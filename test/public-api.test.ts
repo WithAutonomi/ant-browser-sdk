@@ -68,3 +68,19 @@ it("types pointer recovery, manifest exports and streaming save destinations", (
   const save = (client: AutonomiClient, handle: FileSystemFileHandle, source: PrivateFileReference) => client.streamAndSave(source, { fileHandle: handle });
   expectTypeOf<Awaited<ReturnType<typeof save>>>().toEqualTypeOf<import("@withautonomi/ant-browser-sdk").StreamSaveResult>();
 });
+
+it("types the swarm's statistics in camelCase and joins a room by public file", () => {
+  type SwarmStats = import("@withautonomi/ant-browser-sdk").SwarmStats;
+  type SwarmDiscoveryStats = import("@withautonomi/ant-browser-sdk").SwarmDiscoveryStats;
+  type SwarmRoomStats = import("@withautonomi/ant-browser-sdk").SwarmRoomStats;
+  type SwarmLinkPeer = import("@withautonomi/ant-browser-sdk").SwarmLinkPeer;
+  expectTypeOf<ReturnType<AutonomiClient["swarmStats"]>>().toEqualTypeOf<SwarmStats>();
+  expectTypeOf<ReturnType<AutonomiClient["swarmRoomStats"]>>().toEqualTypeOf<readonly SwarmRoomStats[]>();
+  expectTypeOf<Awaited<ReturnType<AutonomiClient["joinSwarm"]>>>().toEqualTypeOf<void>();
+  expectTypeOf<Parameters<AutonomiClient["joinSwarm"]>[0]>().toEqualTypeOf<string | PublicFile>();
+  expectTypeOf<SwarmStats["discovery"]>().toEqualTypeOf<SwarmDiscoveryStats>();
+  expectTypeOf<SwarmRoomStats["openLinkPeers"]>().toEqualTypeOf<readonly SwarmLinkPeer[]>();
+  expectTypeOf<Extract<keyof SwarmStats | keyof SwarmDiscoveryStats | keyof SwarmRoomStats | keyof SwarmLinkPeer, `${string}_${string}`>>().toBeNever();
+  expectTypeOf<"swarm">().toMatchTypeOf<import("@withautonomi/ant-browser-sdk").Operation>();
+  expectTypeOf<"SWARM_FAILED">().toMatchTypeOf<import("@withautonomi/ant-browser-sdk").AutonomiErrorCode>();
+});

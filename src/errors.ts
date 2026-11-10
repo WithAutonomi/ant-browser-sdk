@@ -17,7 +17,8 @@ export type AutonomiErrorCode =
   | "DOWNLOAD_FAILED"
   | "OPEN_FILE_FAILED"
   | "SAVE_FAILED"
-  | "MEDIA_FAILED";
+  | "MEDIA_FAILED"
+  | "SWARM_FAILED";
 
 /** Stable SDK error with a machine-readable code and the original cause. */
 export class AutonomiError extends Error {
