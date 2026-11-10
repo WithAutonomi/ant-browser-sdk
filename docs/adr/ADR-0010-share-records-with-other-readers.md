@@ -69,7 +69,9 @@ workflow refuse, so nothing is released before then.
 
 - Every application shares; one that cannot accept the privacy cost has no
   SDK-level way out until the core offers a switch (option 2, a later decision).
-- Browsers send records to other readers while they read.
+- Browsers send records to other readers, also after their reads end: they
+  stay in up to four rooms until a read of another file needs the place or the
+  application closes the client.
 - The SDK cannot release this until ant-client #244 merges and the WASM is
   rebuilt from main.
 
@@ -79,8 +81,10 @@ workflow refuse, so nothing is released before then.
   ant-node #262 run there, reads go to the nodes alone, as before; the client
   still connects to each room's closest nodes to learn that from their
   greeting, and sends them no swarm request.
-- The stats mirror the core's fields one for one; a test against the packaged
-  WASM fails if the core adds, removes or renames one.
+- The stats mirror the core's fields one for one. A test against the packaged
+  WASM fails if the core adds, removes or renames a `SwarmStats` or
+  `DiscoveryStats` field; `RoomStats` and its links need a joined room, so the
+  audit's devnet run checks them.
 
 ## Validation
 

@@ -1033,8 +1033,12 @@ deploying an application:
   public address its WebRTC links come from. Local addresses are offered only
   where the nodes and the browser reach each other at local addresses, such as
   a test network or a LAN deployment.
-- The browser sends records it holds to the file's other readers while it reads
-  the file.
+- The browser sends records it holds to the file's other readers: one at a time
+  while fetches of its own run, up to four at once otherwise. It stays in the
+  rooms of up to four files after their reads end and goes on serving the
+  records it still holds (up to 64 MiB), until a read of another file needs the
+  place of a room unread for 30 s, or `client.close()` leaves every room and
+  closes every link.
 
 `client.joinSwarm(file)` joins a public file's room before a read, giving the
 client time to meet the others first, so more of the file comes from them.

@@ -200,7 +200,11 @@ export type FailedPaymentResolution =
 export interface SwarmDiscoveryStats {
   /** Lookups for a room's rendezvous nodes. */
   readonly lookups: number;
-  /** Announces sent to rendezvous nodes. */
+  /**
+   * Announces this client attempted, counted before sending: one to a node
+   * that turns out to host no rooms is refused before it is sent, and counts
+   * here and as failed.
+   */
   readonly announces: number;
   /** Announces that failed, timed out or were refused. */
   readonly announcesFailed: number;
@@ -208,7 +212,7 @@ export interface SwarmDiscoveryStats {
   readonly announcesTimedOut: number;
   /** Of those, announces the node refused or found malformed. */
   readonly announcesRefused: number;
-  /** Bytes of the swarm requests sent to rendezvous nodes. */
+  /** Bytes of the swarm requests encoded for rendezvous nodes, including ones refused before sending. */
   readonly bytesSent: number;
   /** Bytes of the session descriptions and STUN server names in their replies. */
   readonly bytesReceived: number;
