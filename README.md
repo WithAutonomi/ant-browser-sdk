@@ -1037,8 +1037,10 @@ deploying an application:
   while fetches of its own run, up to four at once otherwise. It stays in the
   rooms of up to four files after their reads end and goes on serving the
   records it still holds (up to 64 MiB), until a read of another file needs the
-  place of a room unread for 30 s, or `client.close()` leaves every room and
-  closes every link.
+  place of a room unread for 30 s, or the client closes. `client.close()` leaves
+  every room and closes every link at once, unless a paid pointer write is
+  still settling: the transport, and with it sharing, then stays open until
+  that write settles, so its payment is not lost.
 
 `client.joinSwarm(file)` joins a public file's room before a read, giving the
 client time to meet the others first, so more of the file comes from them.

@@ -71,7 +71,8 @@ workflow refuse, so nothing is released before then.
   SDK-level way out until the core offers a switch (option 2, a later decision).
 - Browsers send records to other readers, also after their reads end: they
   stay in up to four rooms until a read of another file needs the place or the
-  application closes the client.
+  application closes the client (a close waits for a paid pointer write still
+  settling, and sharing stops when it settles).
 - The SDK cannot release this until ant-client #244 merges and the WASM is
   rebuilt from main.
 
