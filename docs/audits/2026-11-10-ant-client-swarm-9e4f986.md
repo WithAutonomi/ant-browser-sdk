@@ -29,7 +29,13 @@ rebuilt from ant-client main once #244 merges, before any release.
 
 ## Revisions
 
-- SDK: this branch (`feat/peer-swarm`), on main `7c54501` (0.1.5).
+- SDK: this branch (`feat/peer-swarm`), on main `7c54501` (0.1.5). The mainnet runs
+  served the build of `f0ed9f3` (the `feat` commit), the devnet runs the build of
+  `b6b1aa9`; `src` differs between them, and up to this branch's head, only in
+  comments in `src/types.ts`, and all 31 JavaScript files of the builds are
+  byte-identical, among them `dist/client.js` `e13dca04adf916640a96889d7cf077ab610b25247ca10d8059a1a2ab93c58428`,
+  `dist/index.js` `ed1a06a9b8fd12e0abb8f52e6c57e41c5cad8e502561e2116f0b165d1e660612` and `dist/internal/protocol.js`
+  `78627060f85f3e8c5155a0d75f4891212d7b2f7091d461ec50cc35c13b0a6206`.
 - WASM from a clean checkout of ant-client `9e4f9863a12bfa55df4925767f2e1e029c67b2f4`
   (#244's head, on main `db6c456`), SHA-256
   `a89869f4db556381d6c8728faf7e6c66a61658b17589819857357ea16e3e3138`;
