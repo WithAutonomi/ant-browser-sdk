@@ -1,0 +1,10 @@
+10 pairs, Chromium 151.0.7922.34
+lucky.jpg: median 14.7 s (this branch) vs 12.5 s (0.1.5); paired +1.3 s, 95% -1.0 to +3.6; slower in 7 of 10
+Three tones.mp3: median 14.6 s (this branch) vs 10.0 s (0.1.5); paired +2.1 s, 95% -1.0 to +5.2; slower in 6 of 10
+SelfEncryptingData.pdf: median 10.6 s (this branch) vs 12.8 s (0.1.5); paired -2.2 s, 95% -4.3 to -0.1; slower in 2 of 10
+all three: median 37.4 s (this branch) vs 36.4 s (0.1.5); paired +1.2 s, 95% -5.4 to +7.9; slower in 6 of 10
+new: 30 of 30 downloads matched their SHA-256
+old: 30 of 30 downloads matched their SHA-256
+this branch, per session: announces [3, 0, 5, 0, 2, 1, 0, 4, 0, 1] failed [3, 0, 5, 0, 2, 1, 0, 4, 0, 1]
+bytes received from rendezvous nodes: 0 | records from peers: 0 | rooms per session: [3]
+chunk lines per session (from a node / cache / a reader / bare): [(9, 0, 0, 3)] this branch; [(0, 0, 0, 12)] 0.1.5

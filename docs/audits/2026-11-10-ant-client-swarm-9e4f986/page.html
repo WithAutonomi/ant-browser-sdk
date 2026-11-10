@@ -1,0 +1,39 @@
+<!doctype html><meta charset="utf-8"><title>sdk smoke</title>
+<script type="module">
+// One arm: connect with mainnet defaults, download each file, check its SHA-256, read the swarm's figures.
+const params = new URLSearchParams(location.search);
+const arm = params.get("arm");
+const files = JSON.parse(params.get("files"));
+const hex = (buffer) => [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, "0")).join("");
+window.result = (async () => {
+  const sdk = await import(`/sdk/${arm}/index.js`);
+  const messages = [];
+  const t0 = performance.now();
+  const client = await sdk.AutonomiClient.connect({ onProgress: (e) => messages.push(e.message) });
+  const connectMs = performance.now() - t0;
+  const downloads = [];
+  for (const f of files) {
+    const start = performance.now();
+    try {
+      const r = await client.download(f.address);
+      const sha256 = hex(await crypto.subtle.digest("SHA-256", r.bytes));
+      downloads.push({ name: f.name, ok: sha256 === f.sha256, size: r.bytes.byteLength, ms: Math.round(performance.now() - start) });
+    } catch (error) {
+      downloads.push({ name: f.name, ok: false, error: String(error?.code ?? "") + " " + String(error?.message ?? error), ms: Math.round(performance.now() - start) });
+    }
+  }
+  const swarm = typeof client.swarmStats === "function" ? { stats: client.swarmStats(), rooms: client.swarmRoomStats() } : null;
+  const chunkLines = messages.filter((m) => m.startsWith("Downloaded chunk "));
+  const summary = {
+    arm, connectMs: Math.round(connectMs), downloads, swarm,
+    chunkLines: chunkLines.length,
+    fromNode: chunkLines.filter((m) => / from [0-9a-f]{64} after \d+ attempts$/.test(m)).length,
+    fromCache: chunkLines.filter((m) => / from cache after \d+ attempts$/.test(m)).length,
+    fromReader: chunkLines.filter((m) => / from a reader after \d+ attempts$/.test(m)).length,
+    bareChunk: chunkLines.filter((m) => /^Downloaded chunk \d+\/\d+$/.test(m)).length,
+    swarmRoomLines: messages.filter((m) => m.startsWith("Swarm room ")).length,
+  };
+  client.close();
+  return summary;
+})();
+</script>

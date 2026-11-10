@@ -1,0 +1,19 @@
+SDK worktree: ant-browser-sdk, branch feat/peer-swarm from main 7c54501.
+# wasm-pack 0.15.0 installed into a scratch root (cargo install --locked --root <scratch> wasm-pack --version 0.15.0).
+# GITHUB_TOKEN from gh auth token, not logged.
+PATH=<scratch>/bin:$PATH RUSTUP_TOOLCHAIN=1.99.0 PYTHON=/opt/homebrew/bin/python3 GITHUB_TOKEN=... ANT_CLIENT_REF=9e4f9863a12bfa55df4925767f2e1e029c67b2f4 npm run sync:wasm
+npm ci
+npm install --no-save @types/node@26.4.0   # npm 11 skips this optional peer; CI's npm installs it
+PYTHON=/opt/homebrew/bin/python3 npm run check
+npm run build:examples
+npm pack --dry-run
+python3 scripts/adr-governance.py
+python3 .github/scripts/test_check_pr.py
+GITHUB_TOKEN=... npm run verify:wasm        # refuses: 9e4f986 is not on ant-client main
+# The new packaged-WASM test against the 0.1.5 WASM: this branch's src and test with main's src/wasm, in a scratch worktree of main.
+npx vitest run test/wasm.test.ts -t "swarm statistics"   # fails: joinSwarm is undefined
+# Mainnet comparison: this branch's dist as /sdk/new/, a clean main worktree's dist (0.1.5) as /sdk/old/.
+node server.mjs 39981 page.html <branch>/dist <main>/dist
+node run.mjs <dir with playwright 1.62.1> 39981 4 files.json results-1.jsonl
+node run.mjs <dir with playwright 1.62.1> 39981 6 files.json results-2.jsonl
+python3 summarize.py results-1.jsonl results-2.jsonl > summary.txt
