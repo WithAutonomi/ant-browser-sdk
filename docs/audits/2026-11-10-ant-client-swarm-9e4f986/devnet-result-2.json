@@ -1,0 +1,220 @@
+{
+  "browser": "151.0.7922.34",
+  "multiaddr": "/ip4/127.0.0.1/udp/56668/webrtc-direct/certhash/uEiAocOKM4Hq3dugpoJkc0CSuJkY7ATTvbY-qqFHefzUwZg/p2p/2410311b5c8ec952bfae180695d43c7797edfb9eb8e4809a6ab38b0d988abb92",
+  "errors": [],
+  "seed": {
+    "address": "caded60eb1f14789394a9a12aad6ffc7969922f1a42f363f4e8b39dad3e724f1",
+    "sha": "4fa8326d20a567ddae2ae1b7247e4aa31c4cb94b7c22af0e2de9845dba75fb19",
+    "readSha": "4fa8326d20a567ddae2ae1b7247e4aa31c4cb94b7c22af0e2de9845dba75fb19",
+    "stats": {
+      "recordsFromPeers": 0,
+      "bytesFromPeers": 0,
+      "recordsRejected": 0,
+      "asksBusy": 0,
+      "asksMissing": 0,
+      "asksFailed": 0,
+      "recordsServed": 0,
+      "bytesServed": 0,
+      "links": 0,
+      "rooms": 1,
+      "discovery": {
+        "lookups": 1,
+        "announces": 0,
+        "announcesFailed": 0,
+        "announcesTimedOut": 0,
+        "announcesRefused": 0,
+        "bytesSent": 0,
+        "bytesReceived": 0,
+        "offersMade": 0,
+        "offersDelivered": 0,
+        "offersReceived": 0,
+        "answersSent": 0,
+        "answersReceived": 0,
+        "channelsOpened": 0,
+        "linksProven": 0,
+        "linksFailed": 0
+      }
+    },
+    "rooms": [
+      {
+        "tag": "401ba26fb2a6640b",
+        "recordsFromPeers": 0,
+        "bytesFromPeers": 0,
+        "recordsRejected": 0,
+        "recordsServed": 0,
+        "bytesServed": 0,
+        "links": 0,
+        "openLinks": [],
+        "openLinkPeers": []
+      }
+    ]
+  },
+  "read": {
+    "sha": "4fa8326d20a567ddae2ae1b7247e4aa31c4cb94b7c22af0e2de9845dba75fb19",
+    "stats": {
+      "recordsFromPeers": 2,
+      "bytesFromPeers": 4194352,
+      "recordsRejected": 0,
+      "asksBusy": 0,
+      "asksMissing": 0,
+      "asksFailed": 2,
+      "recordsServed": 0,
+      "bytesServed": 0,
+      "links": 1,
+      "rooms": 1,
+      "discovery": {
+        "lookups": 1,
+        "announces": 8,
+        "announcesFailed": 0,
+        "announcesTimedOut": 0,
+        "announcesRefused": 0,
+        "bytesSent": 2436,
+        "bytesReceived": 1545,
+        "offersMade": 1,
+        "offersDelivered": 1,
+        "offersReceived": 1,
+        "answersSent": 1,
+        "answersReceived": 1,
+        "channelsOpened": 2,
+        "linksProven": 2,
+        "linksFailed": 0
+      }
+    },
+    "rooms": [
+      {
+        "tag": "401ba26fb2a6640b",
+        "recordsFromPeers": 2,
+        "bytesFromPeers": 4194352,
+        "recordsRejected": 0,
+        "recordsServed": 0,
+        "bytesServed": 0,
+        "links": 1,
+        "openLinks": [
+          "sha-256 4B:64:31:39:8A:DE:9E:8C:0C:B2:02:D2:30:70:3D:0A:30:3B:F3:27:0B:FA:4E:12:EE:CA:23:0A:FE:40:60:22"
+        ],
+        "openLinkPeers": [
+          {
+            "fingerprint": "sha-256 4B:64:31:39:8A:DE:9E:8C:0C:B2:02:D2:30:70:3D:0A:30:3B:F3:27:0B:FA:4E:12:EE:CA:23:0A:FE:40:60:22",
+            "peer": "19bf580266909159"
+          }
+        ]
+      }
+    ],
+    "fromReader": 2,
+    "fromNode": 1,
+    "swarmRoomLines": [
+      "Swarm room 401ba26fb2a6640b"
+    ]
+  },
+  "seedAfterRead": {
+    "stats": {
+      "recordsFromPeers": 0,
+      "bytesFromPeers": 0,
+      "recordsRejected": 0,
+      "asksBusy": 0,
+      "asksMissing": 0,
+      "asksFailed": 0,
+      "recordsServed": 3,
+      "bytesServed": 6291528,
+      "links": 1,
+      "rooms": 1,
+      "discovery": {
+        "lookups": 1,
+        "announces": 7,
+        "announcesFailed": 0,
+        "announcesTimedOut": 0,
+        "announcesRefused": 0,
+        "bytesSent": 2352,
+        "bytesReceived": 1525,
+        "offersMade": 1,
+        "offersDelivered": 1,
+        "offersReceived": 1,
+        "answersSent": 1,
+        "answersReceived": 1,
+        "channelsOpened": 2,
+        "linksProven": 2,
+        "linksFailed": 0
+      }
+    },
+    "rooms": [
+      {
+        "tag": "401ba26fb2a6640b",
+        "recordsFromPeers": 0,
+        "bytesFromPeers": 0,
+        "recordsRejected": 0,
+        "recordsServed": 3,
+        "bytesServed": 6291528,
+        "links": 1,
+        "openLinks": [
+          "sha-256 15:F3:61:E3:1E:DE:B3:A2:14:33:38:86:B9:96:B4:B1:19:50:CC:E7:5B:60:17:4E:0A:34:E1:D9:FE:14:E7:54"
+        ],
+        "openLinkPeers": [
+          {
+            "fingerprint": "sha-256 15:F3:61:E3:1E:DE:B3:A2:14:33:38:86:B9:96:B4:B1:19:50:CC:E7:5B:60:17:4E:0A:34:E1:D9:FE:14:E7:54",
+            "peer": "c70c765cac0ff3d6"
+          }
+        ]
+      }
+    ]
+  },
+  "rawRooms": [
+    {
+      "tag": "401ba26fb2a6640b",
+      "records_from_peers": 0,
+      "bytes_from_peers": 0,
+      "records_rejected": 0,
+      "records_served": 0,
+      "bytes_served": 0,
+      "links": 2,
+      "open_links": [
+        "sha-256 2B:3B:DE:04:A9:D8:98:40:F1:99:38:E3:CC:78:32:B0:3E:07:3E:EE:E2:A9:81:7D:E3:58:D7:D1:30:B2:98:A8",
+        "sha-256 5F:18:F5:28:01:BC:BA:60:70:A6:7D:CB:7E:53:ED:2D:D1:C6:98:06:15:62:BB:D3:F4:D3:0A:4B:39:C8:0D:0D"
+      ],
+      "open_link_peers": [
+        {
+          "fingerprint": "sha-256 2B:3B:DE:04:A9:D8:98:40:F1:99:38:E3:CC:78:32:B0:3E:07:3E:EE:E2:A9:81:7D:E3:58:D7:D1:30:B2:98:A8",
+          "peer": "19bf580266909159"
+        },
+        {
+          "fingerprint": "sha-256 5F:18:F5:28:01:BC:BA:60:70:A6:7D:CB:7E:53:ED:2D:D1:C6:98:06:15:62:BB:D3:F4:D3:0A:4B:39:C8:0D:0D",
+          "peer": "c70c765cac0ff3d6"
+        }
+      ]
+    }
+  ],
+  "rawStats": {
+    "records_from_peers": 0,
+    "bytes_from_peers": 0,
+    "records_rejected": 0,
+    "asks_busy": 0,
+    "asks_missing": 0,
+    "asks_failed": 0,
+    "records_served": 0,
+    "bytes_served": 0,
+    "links": 2,
+    "rooms": 1,
+    "discovery": {
+      "lookups": 1,
+      "announces": 4,
+      "announces_failed": 0,
+      "announces_timed_out": 0,
+      "announces_refused": 0,
+      "bytes_sent": 3854,
+      "bytes_received": 1465,
+      "offers_made": 2,
+      "offers_delivered": 2,
+      "offers_received": 2,
+      "answers_sent": 2,
+      "answers_received": 0,
+      "channels_opened": 2,
+      "links_proven": 2,
+      "links_failed": 0
+    }
+  },
+  "seedClose": "CLIENT_CLOSED",
+  "readerLinks": {
+    "beforeSeedClosed": 2,
+    "afterSeedClosed": 0
+  },
+  "readerClose": "CLIENT_CLOSED"
+}

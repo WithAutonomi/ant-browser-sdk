@@ -63,14 +63,15 @@ such source; it fails without the fix.
 - `npm run build:examples`: all five applications built.
 - `npm pack --dry-run`: `withautonomi-ant-browser-sdk-0.1.5.tgz`, 97 files,
   2.6 MB. The version is unchanged; the release picks it.
-- `python3 scripts/adr-governance.py` passed (9 ADRs);
-  `python3 .github/scripts/test_check_pr.py` passed.
+- `GITHUB_BASE_REF=main python3 scripts/adr-governance.py` passed (9 ADRs,
+  ADR-0010 among them); `python3 .github/scripts/test_check_pr.py` passed.
 - `npm run verify:wasm` **refused** the build, as it must: `ant-client
   9e4f9863… is not on main`.
 - New tests: the three client methods, their errors, cancellation and use
   after close; the published declarations; and the packaged WASM's stats,
-  which must carry exactly the fields the SDK maps (it fails on the 0.1.5 WASM,
-  which has no swarm).
+  which must carry exactly the `SwarmStats` and `DiscoveryStats` fields the SDK
+  maps (it fails on the 0.1.5 WASM, which has no swarm). `RoomStats` and its
+  links need a joined room; the devnet run below checks them.
 
 ## Compared with 0.1.5 on mainnet
 
@@ -112,21 +113,66 @@ Raw results: [`results-1.jsonl`](2026-11-10-ant-client-swarm-9e4f986/results-1.j
 [`summarize.py`](2026-11-10-ant-client-swarm-9e4f986/summarize.py) prints
 [`summary.txt`](2026-11-10-ant-client-swarm-9e4f986/summary.txt).
 
-## Sharing itself
+## Sharing through the SDK on a devnet
 
-Not measured through the SDK here. At the bundled revision, ant-client #244's
-CI ran its Browser WASM tests (261 of 261) and its real-Chromium jobs against
-local nodes (4 passed) and against swarm nodes built from ant-node #262 (1
-passed: browsers sharing a file's records). try.autonomi.com (WithAutonomi/try
-#21) vendors a build of the same revision; its client-contract, readers and
-network-defaults specs passed 135 of 135 in Chromium, Firefox and WebKit.
-Dev testnet runs of these heads, browsers included, are under evaluation.
+`ant-devnet` built from ant-node #262's head `ad27073f` (`cargo build --locked
+--bin ant-devnet`, default features, so with WebRTC Direct and swarm rooms), 7
+nodes on loopback with a local EVM chain. Three Chromium contexts, each on
+[`devnet-page.html`](2026-11-10-ant-client-swarm-9e4f986/devnet-page.html), are
+driven by [`devnet-run.mjs`](2026-11-10-ant-client-swarm-9e4f986/devnet-run.mjs)
+and served with this branch's `dist` by
+[`devnet-server.mjs`](2026-11-10-ant-client-swarm-9e4f986/devnet-server.mjs):
+
+1. A seed connects through `AutonomiClient.connect(multiaddr)`, uploads 6 MiB
+   of random bytes with the SDK's ethers payment provider (`paymentMode:
+   "single"`), downloads the file and stays connected, in its room.
+2. A reader connects, `joinSwarm`s the file, waits to meet the seed and
+   downloads it.
+3. The packaged core itself, without the SDK, joins the same room, so its
+   `RoomStats` and `OpenLinkPeer` fields are read unmapped.
+4. The seed closes, then the raw reader; the reader's links are watched.
+
+Chromium ran with ant-client's browser-test flag
+(`--force-fieldtrials=WebRTC-NoSdpMangleUfrag/Enabled/`) and, for pages linking
+over loopback on one macOS host, `--allow-loopback-in-peer-connection` and
+`--disable-features=WebRtcHideLocalIpsWithMdns`. Two runs:
+
+| | run 1 | run 2 |
+| --- | --: | --: |
+| seed's upload and read, reader's read: SHA-256 match | yes, yes | yes, yes |
+| reader's records from the seed (bytes) | 2 (4,194,349) | 2 (4,194,352) |
+| seed's records served (bytes) | 2 (4,194,349) | 3 (6,291,528) |
+| reader's chunks `from a reader` / `from <node id>` | 2 / 1 | 2 / 1 |
+| records rejected | 0 | 0 |
+| the core's room fields / each link's | 9 / 2, as the SDK maps | 9 / 2 |
+| reader's links, before / after the others closed | 2 / 0 | 2 / 0 |
+| stats after `close()` | `CLIENT_CLOSED` | `CLIENT_CLOSED` |
+| page errors | none | none |
+
+- The file is three 2 MiB records: the reader took two from the seed and one
+  from the nodes, besides the DataMap, which names the room, from the nodes.
+- In run 2 the seed sent a third record on a duplicate link that closed before
+  the reader used it, as ant-client's own swarm test allows.
+- The reader reported `Swarm room <tag>` once, with the tag its
+  `swarmRoomStats()` names.
+
+Raw results: [`devnet-result-1.json`](2026-11-10-ant-client-swarm-9e4f986/devnet-result-1.json),
+[`devnet-result-2.json`](2026-11-10-ant-client-swarm-9e4f986/devnet-result-2.json).
+
+At the bundled revision, ant-client #244's CI also ran its Browser WASM tests
+(261 of 261) and its real-Chromium jobs against local nodes (4 passed) and
+against swarm nodes built from ant-node #262 (1 passed: pages reading one file
+share its records). try.autonomi.com (WithAutonomi/try #21) vendors a build of
+the same revision; its client-contract, readers and network-defaults specs
+passed 135 of 135 in Chromium, Firefox and WebKit. Dev testnet runs of these
+heads, browsers included, are under evaluation.
 
 ## Limits
 
-- The SDK's real-browser demo against a browser-enabled devnet with swarm nodes
-  was not run for this rebuild; sharing through the SDK's own calls is covered
-  by unit tests against a fake core and by the packaged-WASM stats test only.
-- One machine, ten pairs, three small files, live nodes whose load and versions
-  are unknown; only same-run pairs are compared. Safari and Firefox were not
-  measured against mainnet.
+- The devnet run is two readers and a raw core on one machine over loopback,
+  one 6 MiB file, two runs, in Chromium only; it shows sharing works through
+  the SDK, not how much it relieves nodes at scale (the testnet runs measure
+  that).
+- The mainnet comparison: one machine, ten pairs, three small files, live nodes
+  whose load and versions are unknown; only same-run pairs are compared. Safari
+  and Firefox were not measured against mainnet.
