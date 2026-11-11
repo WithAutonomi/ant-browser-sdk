@@ -1033,6 +1033,16 @@ deploying an application:
   public address its WebRTC links come from. Local addresses are offered only
   where the nodes and the browser reach each other at local addresses, such as
   a test network or a LAN deployment.
+- Finding a file's room sends the room's key, as the target of a lookup, to
+  the nodes the lookup asks, even on a network whose nodes host no rooms. The
+  nodes that host the room see which clients join it and when, and pass the
+  WebRTC offers and answers, with the addresses in them, between its readers.
+  Reads of private files join rooms too: a private file's room key is the
+  address its root DataMap (what a shrunk DataMap resolves to) would have if
+  it were published. Neither the lookup nor the join sends nodes the DataMap,
+  the file or the room's secret, but the key is the same on every read of the
+  file, so those nodes can tell which reads and readers are of the same
+  private file.
 - The browser sends records it holds to the file's other readers: one at a time
   while fetches of its own run, up to four at once otherwise. It stays in the
   rooms of up to four files after their reads end and goes on serving the

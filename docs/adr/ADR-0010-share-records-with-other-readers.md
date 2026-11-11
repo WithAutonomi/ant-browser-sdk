@@ -32,7 +32,12 @@ ships only a clean build of a commit on ant-client main (`verify:wasm`), and
   limits stay as they are.
 - Sharing has a privacy and bandwidth cost: a file's other readers learn that a
   browser reads it and see the public address its links come from, and the
-  browser sends records to them.
+  browser sends records to them. Finding a file's room sends its key to the
+  nodes a lookup asks, even where no node hosts rooms, and the nodes hosting
+  the room see who joins it. Reads of private files join rooms too, keyed by
+  the address the file's resolved root DataMap would have if published: that
+  sends nodes neither the DataMap nor the file, but the key is the same on
+  every read of the file.
 - One core for the SDK, try.autonomi.com and the native client, with no
   browser-only bypass of its policy (AGENTS.md).
 - Releases keep their provenance rule.
