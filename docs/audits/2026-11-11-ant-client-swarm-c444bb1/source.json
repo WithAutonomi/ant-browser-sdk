@@ -1,0 +1,18 @@
+{
+  "repository": "https://github.com/WithAutonomi/ant-client",
+  "revision": "c444bb1c06f66fa876002d963dbb66a425a21552",
+  "dirty": false,
+  "target": "wasm32-unknown-unknown",
+  "features": [
+    "browser-wasm"
+  ],
+  "defaultFeatures": false,
+  "cargoLockSha256": "ab21954d59e21fd0f11a47c3d61af93e5480e9e4484456307ce9388d11c9ac2e",
+  "wasmSha256": "7d862a35cc7a17123885956e30e8b1c9d0964772a3c2ef42c7ec9c134785a7bc",
+  "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)",
+  "wasmPack": "wasm-pack 0.15.0",
+  "noticesSha256": "5d69f662f8856fb1100d7006ee62fde1e6fd153bb9e5615bbb9900a7dbf64ceb",
+  "rustStdCopyrightSha256": "5647be074c8edf7339fd863055923a8fc80bc5610a8d4661ec3b767b9d392c27",
+  "noticesGeneratorSha256": "a856bf81b3180f39a662572076b50fbf6b483780909d5466c10fa83210fbf3c9",
+  "noticesConfigSha256": "1d5154cdb0705f6eed668288a0e31f31f273dace0a404f97c091c3d2bdd72cf3"
+}

@@ -1,0 +1,96 @@
+<!doctype html><meta charset="utf-8"><title>sdk swarm devnet</title>
+<script type="importmap">{ "imports": { "ethers": "/nm/ethers/dist/ethers.js" } }</script>
+<script type="module">
+// Readers of one file through the SDK's own API, on a devnet whose nodes host swarm rooms;
+// and joins and opens cancelled before they join.
+import { AutonomiClient } from "/sdk/index.js";
+import { createEthersPaymentProvider } from "/sdk/ethers.js";
+import { JsonRpcProvider } from "ethers";
+const sha256 = async (bytes) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function meet(stats, label) {
+  const deadline = Date.now() + 60_000;
+  while (stats().links === 0) {
+    if (Date.now() > deadline) throw new Error(`${label}: never met another reader: ${JSON.stringify(stats())}`);
+    await wait(100);
+  }
+  await wait(500); // the first messages on a new link say what each side holds
+}
+// The first reader uploads a file through the SDK, reads it and stays in its room.
+window.seed = async ({ multiaddr, rpcUrl, size }) => {
+  const payment = createEthersPaymentProvider({ getSigner: () => new JsonRpcProvider(rpcUrl).getSigner(0) });
+  const client = await AutonomiClient.connect(multiaddr, { payment });
+  const content = new Uint8Array(size);
+  for (let at = 0; at < size; at += 65_536) crypto.getRandomValues(content.subarray(at, at + 65_536));
+  const uploaded = await client.upload(content, { name: "swarm.bin", paymentMode: "single" });
+  const read = await client.download(uploaded.file.address);
+  window.client = client;
+  return { address: uploaded.file.address, sha: await sha256(content), readSha: await sha256(read.bytes), stats: client.swarmStats(), rooms: client.swarmRoomStats() };
+};
+// A later reader joins first, meets the seed, then reads.
+window.read = async ({ multiaddr, address }) => {
+  const progress = [];
+  const client = await AutonomiClient.connect(multiaddr, { onProgress: (e) => progress.push(e.message) });
+  await client.joinSwarm(address);
+  await meet(() => client.swarmStats(), "reader");
+  const read = await client.download(address);
+  window.client = client;
+  const chunks = progress.filter((m) => m.startsWith("Downloaded chunk "));
+  return { sha: await sha256(read.bytes), stats: client.swarmStats(), rooms: client.swarmRoomStats(),
+    fromReader: chunks.filter((m) => / from a reader after \d+ attempts$/.test(m)).length,
+    fromNode: chunks.filter((m) => / from [0-9a-f]{64} after \d+ attempts$/.test(m)).length,
+    swarmRoomLines: progress.filter((m) => m.startsWith("Swarm room ")) };
+};
+// The packaged core itself, as a third reader: its RoomStats and OpenLinkPeer fields, unmapped.
+window.rawRooms = async ({ multiaddr, address }) => {
+  const core = await import("/sdk/wasm/ant_core.js");
+  await core.default({ module_or_path: "/sdk/wasm/ant_core_bg.wasm" });
+  const client = new core.BrowserNetworkClient([{ multiaddr }]);
+  await client.connect();
+  await client.joinSwarm(address);
+  await meet(() => client.swarmStats(), "raw reader");
+  const rooms = client.swarmRoomStats();
+  window.raw = client;
+  return rooms;
+};
+// Cancelling, with nodes that host rooms: a join or open whose signal aborts
+// before it joins joins no room, so no lookup or announce is made for it.
+async function settled(client, ms = 3_000) {
+  await wait(ms);
+  const stats = client.swarmStats();
+  return { rooms: stats.rooms, roomStats: client.swarmRoomStats().length, lookups: stats.discovery.lookups,
+    announces: stats.discovery.announces, links: stats.links };
+}
+window.cancelled = async ({ multiaddr, address }) => {
+  const result = {};
+  const outcome = (promise) => promise.then(() => "resolved", (error) => error?.name ?? String(error));
+  let client = await AutonomiClient.connect(multiaddr);
+  const before = new AbortController();
+  before.abort();
+  result.joinAbortedBefore = await outcome(client.joinSwarm(address, { signal: before.signal }));
+  result.afterJoinAbortedBefore = await settled(client);
+  client.close();
+  client = await AutonomiClient.connect(multiaddr);
+  const during = new AbortController();
+  const join = outcome(client.joinSwarm(address, { signal: during.signal }));
+  setTimeout(() => during.abort(), 0);
+  result.joinAbortedDuring = await join;
+  result.afterJoinAbortedDuring = await settled(client);
+  client.close();
+  client = await AutonomiClient.connect(multiaddr);
+  const opening = new AbortController();
+  const open = outcome(client.openFile(address, { signal: opening.signal }));
+  setTimeout(() => opening.abort(), 0);
+  result.openAbortedDuring = await open;
+  result.afterOpenAbortedDuring = await settled(client);
+  client.close();
+  return result;
+};
+window.statsNow = () => ({ stats: window.client.swarmStats(), rooms: window.client.swarmRoomStats() });
+window.rawStatsNow = () => window.raw.swarmStats();
+window.closeClient = () => {
+  window.client.close();
+  try { window.client.swarmStats(); return "stats still readable"; } catch (error) { return error.code; }
+};
+window.closeRaw = () => { window.raw.close(); window.raw.free(); };
+</script>

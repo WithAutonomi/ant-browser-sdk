@@ -96,8 +96,12 @@ workflow refuse, so nothing is released before then.
 
 - Unit tests of the three methods and their errors, a type test of the public
   declarations, and a test of the packaged WASM's stats fields.
-- ant-client #244's real-Chromium swarm job and Browser WASM tests at the
-  bundled revision; try.autonomi.com's client tests on the same revision.
+- ant-client #244's real-Chromium swarm job and Browser WASM tests at
+  `9e4f986`, and try.autonomi.com's client tests on that revision. At the
+  bundled `c444bb1`, #244's CI has not run (the PR conflicts with ant-client
+  main); the [2026-11-11 audit](../audits/2026-11-11-ant-client-swarm-c444bb1.md)
+  records ant-client's local checks there and the SDK's own devnet run,
+  cancelling included.
 - Dev testnet runs of these heads, under evaluation. Revisit the default (option
   2) if they show sharing does not relieve nodes or harms reads.
 

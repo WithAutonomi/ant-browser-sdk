@@ -1,0 +1,34 @@
+# Clean checkout of the bundled revision, as `npm run sync:wasm` makes it.
+git init --quiet ant-client-c444bb1
+git -C ant-client-c444bb1 fetch --quiet --depth 1 --no-tags https://github.com/WithAutonomi/ant-client.git c444bb1c06f66fa876002d963dbb66a425a21552
+git -C ant-client-c444bb1 checkout --quiet --detach FETCH_HEAD
+
+# The build `npm run sync:wasm` runs (Rust 1.99.0, wasm-pack 0.15.0).
+RUSTUP_TOOLCHAIN=1.99.0 CARGO_TARGET_DIR=.cache/ant-core-wasm \
+  wasm-pack build --target web --out-dir <staging> --release ant-client-c444bb1/ant-core \
+  --no-default-features --features browser-wasm --locked
+
+# ant_core_bg.wasm, ant_core.js, ant_core.d.ts and ant_core_bg.wasm.d.ts
+# from <staging> replace those in src/wasm. THIRD-PARTY-NOTICES.txt and
+# RUST-STD-COPYRIGHT.html are kept: Cargo.lock, the generator, its config
+# and the toolchain are unchanged since 9e4f986 (hashes in source.json).
+# source.json is written with the fields sync-wasm.mjs writes.
+
+# Checks
+shasum -a 256 ant-client-c444bb1/Cargo.lock      # ab21954d...
+PYTHON=python3.12 npm run check                  # 293 tests, 26 files
+npm run build:examples
+npm pack --dry-run                               # 97 files
+GITHUB_BASE_REF=main python3 scripts/adr-governance.py
+python3 .github/scripts/test_check_pr.py
+gh api repos/WithAutonomi/ant-client/compare/main...c444bb1c06f66fa876002d963dbb66a425a21552
+
+# Devnet: a detached worktree of ant-node at ad07b6786dceb1f89dd8355d5dc5a379fb6fdd90
+# (WithAutonomi/ant-node #262's head; its code is ad27073f's, the newer commit
+# changing only ADR-0026), built without debug info for disk space.
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo build --locked --bin ant-devnet
+target/debug/ant-devnet --nodes 7 --bootstrap-count 3 --data-dir <scratch> --base-port 0 --webrtc-direct --webrtc-direct-base-port 0 --serve-port 45710 --enable-evm
+# This branch at 6dbeebe, built by `npm run check` (dist/wasm = src/wasm).
+node devnet-server.mjs 39992 devnet-page.html <branch>/dist <branch>/node_modules
+node devnet-run.mjs <dir with playwright 1.62.1> 39992 45710 devnet-result-1.json
+node devnet-run.mjs <dir with playwright 1.62.1> 39992 45710 devnet-result-2.json
