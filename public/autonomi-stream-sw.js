@@ -5,6 +5,9 @@ const STREAM_BLOCK_BYTES = 1024 * 1024;
 // retries a missing record after 15 and again after 45 seconds, so a shorter
 // wait gave up on blocks that were still coming.
 const RANGE_REQUEST_TIMEOUT_MS = 120_000;
+// How long a cancelled range's port waits for the page's answer before it
+// closes anyway: a page whose media source has closed answers nothing.
+const CANCELLED_RANGE_GRACE_MS = 5_000;
 const MAX_STREAM_FILE_BYTES = Number.MAX_SAFE_INTEGER;
 
 self.addEventListener("install", () => self.skipWaiting());
@@ -74,6 +77,10 @@ async function handleStreamRequest(event, url) {
   }
 
   let offset = start;
+  // Set once the media element cancels this response, as it does on a seek:
+  // no further block is asked of the page, and one already asked is
+  // cancelled there.
+  const cancellation = { cancelled: false, cancel: () => {} };
   const body = new ReadableStream({
     async pull(controller) {
       if (offset > end) {
@@ -87,6 +94,7 @@ async function handleStreamRequest(event, url) {
           sessionId,
           offset,
           length,
+          cancellation,
         );
         if (bytes.byteLength !== length) {
           throw new Error(
@@ -96,8 +104,12 @@ async function handleStreamRequest(event, url) {
         controller.enqueue(bytes);
         offset += bytes.byteLength;
       } catch (error) {
-        controller.error(error);
+        if (!cancellation.cancelled) controller.error(error);
       }
+    },
+    cancel() {
+      cancellation.cancelled = true;
+      cancellation.cancel();
     },
   });
   return new Response(body, { status: partial ? 206 : 200, headers });
@@ -124,7 +136,9 @@ function parseRange(header, size) {
   return { start, end, partial: true };
 }
 
-async function requestRangeFromPage(clientId, sessionId, start, length) {
+// `cancellation` is the response's: once it is cancelled, nothing more is
+// asked of the page, and a range already asked is cancelled there.
+async function requestRangeFromPage(clientId, sessionId, start, length, cancellation) {
   let client = clientId ? await self.clients.get(clientId) : undefined;
   if (!client) {
     const candidates = await self.clients.matchAll({
@@ -133,6 +147,7 @@ async function requestRangeFromPage(clientId, sessionId, start, length) {
     });
     client = candidates[0];
   }
+  if (cancellation.cancelled) throw new Error("The media request was cancelled");
   if (!client) throw new Error("No browser page is available to serve the file range");
 
   return new Promise((resolve, reject) => {
@@ -142,7 +157,15 @@ async function requestRangeFromPage(clientId, sessionId, start, length) {
       channel.port1.close();
       reject(error);
     };
-    const timeout = setTimeout(() => {
+    // The page answers a cancelled range too, which closes the port, or the
+    // port closes after a grace period.
+    cancellation.cancel = () => {
+      clearTimeout(timeout);
+      channel.port1.postMessage({ type: "autonomi-file-range-cancel" });
+      timeout = setTimeout(() => channel.port1.close(), CANCELLED_RANGE_GRACE_MS);
+      reject(new Error("The media request was cancelled"));
+    };
+    let timeout = setTimeout(() => {
       fail(new Error("Autonomi file range request timed out"));
     }, RANGE_REQUEST_TIMEOUT_MS);
     channel.port1.onmessage = (event) => {

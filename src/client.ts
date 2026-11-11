@@ -844,10 +844,13 @@ export class AutonomiClient {
     try {
       this.#assertOpen();
       throwIfAborted(operation.signal);
+      // The core's open takes the signal too: an open cancelled before it
+      // joins its file's swarm room joins none.
+      const openOptions = { streaming, signal: operation.signal };
       raw = await abortable(
         this.#withNetwork((network) => isPrivateFile(file)
-          ? network.openPrivateFile(corePrivateFile(file), report, { streaming })
-          : network.openPublicFile(typeof file === "string" ? file : coreFileReference(file), report, { streaming })),
+          ? network.openPrivateFile(corePrivateFile(file), report, openOptions)
+          : network.openPublicFile(typeof file === "string" ? file : coreFileReference(file), report, openOptions)),
         operation.signal,
         undefined,
         closeReader,
@@ -883,6 +886,9 @@ export class AutonomiClient {
     const report = this.#reporter("media", options.onProgress, operation);
     let reader: PublicFileReader | undefined;
     let source: MediaSource | undefined;
+    // Cancels the priming reads if the setup fails or is cancelled; a setup
+    // that succeeds lets them warm the reader's cache.
+    const priming = new AbortController();
     try {
       this.#assertOpen();
       report("Opening an Autonomi random-access media reader");
@@ -906,7 +912,7 @@ export class AutonomiClient {
       if (options.primePlayback ?? isPlayableMedia(opened)) {
         report(`Priming playback of ${opened.name}`, { phase: "media" });
         // Not awaited: the reads only warm the reader's cache for the player.
-        void primePlayback(opened);
+        void primePlayback(opened, priming.signal);
       }
       await worker;
       source = await this.#media.attach(opened, {
@@ -916,6 +922,7 @@ export class AutonomiClient {
       report(`Media source ready for ${source.file.name}`, { phase: "complete" });
       return source;
     } catch (error) {
+      priming.abort(isAbort(error, operation.signal) ? error : new DOMException("The media setup failed", "AbortError"));
       try {
         if (source) source.close();
         else reader?.close();
@@ -936,7 +943,10 @@ export class AutonomiClient {
    * room by itself; joining first gives the client time to meet the others
    * before it reads, so more of the file comes from them. Joining reads the
    * file's DataMap and asks the nodes that host the room; a network whose
-   * nodes host no rooms leaves reads on the nodes alone.
+   * nodes host no rooms leaves reads on the nodes alone. A join cancelled
+   * with `options.signal`, or by `close()`, before it has joined stops and
+   * joins no room. Aborting `options.signal` after the join does not leave
+   * the room; `close()` leaves every room.
    */
   async joinSwarm(file: string | PublicFile, options: OperationOptions = {}): Promise<void> {
     const operation = this.#startOperation(options);
@@ -945,7 +955,9 @@ export class AutonomiClient {
       this.#assertOpen();
       throwIfAborted(operation.signal);
       const address = normalizeAddress(typeof file === "string" ? file : file.address);
-      await abortable(this.#withNetwork((network) => network.joinSwarm(address)), operation.signal);
+      // The core's join takes the signal too, so a join cancelled before it
+      // joins never joins; the network stays borrowed until that call settles.
+      await abortable(this.#withNetwork((network) => network.joinSwarm(address, { signal: operation.signal })), operation.signal);
     } catch (error) {
       const failure = isAbort(error, operation.signal) ? error : wrapError("SWARM_FAILED", "Could not join the file's swarm", error);
       operation.fail(failure);
@@ -977,12 +989,24 @@ export class AutonomiClient {
     }
   }
 
-  /** Close WebRTC associations, readers owned by media sources, and caches. */
+  /**
+   * Close WebRTC associations, readers owned by media sources, and caches.
+   * Sharing stops at once: every swarm room is left and every link to another
+   * reader closed, also while a paid pointer write still settling keeps the
+   * transport to the nodes open.
+   */
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
     const reason = new DOMException("The Autonomi client was closed", "AbortError");
     for (const operation of this.#operations) operation.abort(reason);
+    // Sharing stops now, even while a paid write keeps the transport open
+    // until it settles: every room left, every link to another reader closed.
+    try {
+      this.#network.stopSwarm();
+    } catch {
+      // Closing goes on; closing the transport stops sharing too.
+    }
     try {
       this.#media?.close();
     } catch {

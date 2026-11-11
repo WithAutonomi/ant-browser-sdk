@@ -289,3 +289,23 @@ it("reports the packaged core's swarm statistics with exactly the fields the SDK
     raw.free();
   }
 });
+
+it("lets the packaged core's join be cancelled by the SDK's signal before it joins", async () => {
+  await initializeWasm(await readFile(new URL("../src/wasm/ant_core_bg.wasm", import.meta.url)));
+  const raw = new (getBindings().BrowserNetworkClient)([{ multiaddr: endpoint("ab".repeat(32), 0xbb) }]);
+  const reason = new Error("the caller cancelled the join");
+  const controller = new AbortController();
+  controller.abort(reason);
+  try {
+    // Aborted before it starts, the join reads nothing and joins no room.
+    await expect(raw.joinSwarm("cd".repeat(32), { signal: controller.signal })).rejects.toBe(reason);
+    await expect(raw.joinSwarm("cd".repeat(32), { signal: {} as AbortSignal })).rejects.toMatch(/AbortSignal/u);
+    // So are opens, which join their file's room as they resolve it.
+    await expect(raw.openPublicFile("cd".repeat(32), undefined, { signal: controller.signal })).rejects.toBe(reason);
+    await expect(raw.openPrivateFile({ data_map: new Uint8Array([0x90]) }, undefined, { signal: controller.signal })).rejects.toBe(reason);
+    expect((raw.swarmStats() as CoreSwarmStats).rooms).toBe(0);
+  } finally {
+    raw.close();
+    raw.free();
+  }
+});

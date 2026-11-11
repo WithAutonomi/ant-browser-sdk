@@ -55,7 +55,9 @@ export class PublicFileReader {
       );
     }
     try {
-      return await abortable(this.#call(() => this.#raw.readRange(start, length)), options.signal);
+      // The core's read takes the signal too, so a read cancelled before it
+      // starts does not join the file's swarm room again.
+      return await abortable(this.#call(() => this.#raw.readRange(start, length, { signal: options.signal })), options.signal);
     } catch (error) {
       if (isAbort(error, options.signal)) throw error;
       throw wrapError("OPEN_FILE_FAILED", "Could not read the public file range", error);
@@ -120,21 +122,24 @@ export class PublicFileReader {
     }
 
     let offset = start;
-    let aborted = false;
+    // Aborted when the consumer cancels the stream or the caller's signal
+    // aborts. Every read runs under it, so the read in flight stops too.
+    const reads = new AbortController();
     let removeAbortListener = (): void => {};
     return new ReadableStream<Uint8Array>({
       start: (controller) => {
         if (!options.signal) return;
         const abort = (): void => {
-          aborted = true;
           removeAbortListener();
-          controller.error(abortReason(options.signal!));
+          const reason = abortReason(options.signal!);
+          reads.abort(reason);
+          controller.error(reason);
         };
         options.signal.addEventListener("abort", abort, { once: true });
         removeAbortListener = () => options.signal?.removeEventListener("abort", abort);
       },
       pull: async (controller) => {
-        if (aborted) return;
+        if (reads.signal.aborted) return;
         if (this.#closed) {
           removeAbortListener();
           controller.error(new AutonomiError("CLIENT_CLOSED", "Public file reader is closed"));
@@ -149,9 +154,9 @@ export class PublicFileReader {
           const bytes = await this.read(
             offset,
             Math.min(chunkSize, end - offset),
-            options,
+            { signal: reads.signal },
           );
-          if (aborted) return;
+          if (reads.signal.aborted) return;
           if (bytes.byteLength === 0) {
             removeAbortListener();
             controller.close();
@@ -161,10 +166,10 @@ export class PublicFileReader {
           controller.enqueue(bytes);
         } catch (error) {
           removeAbortListener();
-          if (!aborted) controller.error(error);
+          if (!reads.signal.aborted) controller.error(error);
         }
       },
-      cancel: () => { aborted = true; removeAbortListener(); },
+      cancel: (reason) => { removeAbortListener(); reads.abort(reason); },
     });
   }
 

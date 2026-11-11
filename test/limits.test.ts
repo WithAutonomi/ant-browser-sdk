@@ -44,12 +44,12 @@ it("enforces the advertised range limit and stream default before calling the co
     readRange: vi.fn(async () => new Uint8Array()), pipeTo: vi.fn(), close: vi.fn(), free: vi.fn() };
   const reader = createPublicFileReader(raw, "ab".repeat(32));
   await reader.read(0, SDK_LIMITS.maxRangeBytes);
-  expect(raw.readRange).toHaveBeenCalledWith(0, SDK_LIMITS.maxRangeBytes);
+  expect(raw.readRange).toHaveBeenCalledWith(0, SDK_LIMITS.maxRangeBytes, { signal: undefined });
   await expect(reader.read(0, SDK_LIMITS.maxRangeBytes + 1)).rejects.toMatchObject({ code: "OPEN_FILE_FAILED" });
   expect(raw.readRange).toHaveBeenCalledOnce();
   expect(() => reader.stream({ chunkSize: SDK_LIMITS.maxRangeBytes + 1 })).toThrow();
   await reader.stream().getReader().read();
-  expect(raw.readRange).toHaveBeenLastCalledWith(0, SDK_LIMITS.defaultStreamChunkBytes);
+  expect(raw.readRange).toHaveBeenLastCalledWith(0, SDK_LIMITS.defaultStreamChunkBytes, { signal: expect.any(AbortSignal) });
   reader.close();
   expect(Object.isFrozen(SDK_LIMITS)).toBe(true);
   expect(Object.isFrozen(SDK_LIMITS.downloadConcurrency)).toBe(true);

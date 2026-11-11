@@ -18,7 +18,8 @@ export interface RawFileReader {
   readonly size: number;
   readonly contentType: string;
   readonly name: string;
-  readRange(start: number, length: number): Promise<Uint8Array>;
+  /** A read whose `signal` aborts before it starts does not join the file's room again. */
+  readRange(start: number, length: number, options?: RawSignalOptions): Promise<Uint8Array>;
   pipeTo(destination: WritableStream<Uint8Array>, options?: PipeOptions): Promise<PipeResult>;
   close(): void;
   free(): void;
@@ -28,11 +29,18 @@ export interface RawFileReader {
 export interface RawFileReaderOptions {
   /** Treat every read as sequential and fetch ahead of it, as media playback needs. */
   streaming?: boolean;
+  /** Cancels the open; one cancelled before it joins its file's swarm room joins none. */
+  signal?: AbortSignal;
 }
 
 export interface RawDownloadOptions {
   maxMemoryBytes?: number;
   signal?: AbortSignal;
+}
+
+/** The options of a core call that only an AbortSignal changes: `joinSwarm`, `readRange`. */
+export interface RawSignalOptions {
+  signal?: AbortSignal | undefined;
 }
 
 /** The core's trailing pointer-write options. It refuses any other key. */
@@ -92,8 +100,14 @@ export interface RawNetworkClient {
     paymentMode?: string,
     payForMerkle?: (...args: unknown[]) => Promise<unknown>,
   ): Promise<unknown>;
-  /** Join the room of the public file at `address` (hex); reads join their file's room themselves. */
-  joinSwarm(address: string): Promise<void>;
+  /**
+   * Join the room of the public file at `address` (hex); reads join their
+   * file's room themselves. A `signal` that aborts before the join joins
+   * stops it, and it joins no room.
+   */
+  joinSwarm(address: string, options?: RawSignalOptions): Promise<void>;
+  /** Leave every room and close every link now, keeping the node transport open. */
+  stopSwarm(): void;
   /** The core's `SwarmStats`, snake_case. */
   swarmStats(): unknown;
   /** The core's `RoomStats` of each room the client is in now, snake_case. */

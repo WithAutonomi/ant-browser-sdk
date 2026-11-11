@@ -988,12 +988,14 @@ seconds. Firefox stops a worker that has had no new event for 30 seconds, even
 one still answering a request, which otherwise cut off a block that took longer
 or a response the player read for that long. The worker waits up to two minutes
 for a block, longer than the core's retries of a missing record, after 15 and 45
-seconds.
+seconds. When the player cancels a response, as it does on a seek, the worker
+asks the page for no further block and sends `autonomi-file-range-cancel` on
+the port of the block it asked for, which cancels the page's read.
 
 If the application already has a root-scoped service worker, merge the
 `autonomi-file-range` fetch and message-handling logic from the packaged worker
 into it, including its `message` listener, which the keep-awake messages need,
-and pass that worker's URL:
+and its response's cancellation, and pass that worker's URL:
 
 ```ts
 const source = await client.createMediaSource(address, {
@@ -1048,9 +1050,9 @@ deploying an application:
   rooms of up to four files after their reads end and goes on serving the
   records it still holds (up to 64 MiB), until a read of another file needs the
   place of a room unread for 30 s, or the client closes. `client.close()` leaves
-  every room and closes every link at once, unless a paid pointer write is
-  still settling: the transport, and with it sharing, then stays open until
-  that write settles, so its payment is not lost.
+  every room and closes every link at once, also while a paid pointer write is
+  still settling: only the transport to the nodes then stays open until that
+  write settles, so its payment is not lost.
 
 `client.joinSwarm(file)` joins a public file's room before a read, giving the
 client time to meet the others first, so more of the file comes from them.
@@ -1070,8 +1072,16 @@ for (const room of client.swarmRoomStats()) {
 ```
 
 A join that fails rejects with `SWARM_FAILED`; reads do not depend on it. A
-read reports `Swarm room <tag>` in its progress once it resolves its file, and
-the room's links carry data channels labelled `ant-swarm-<tag>`.
+join, download, open, range read or stream cancelled through its `signal`, or
+by `client.close()`, before it joins its file's room stops without joining it,
+so the room is never looked up. A join that finds this client in four rooms
+still read waits, and is made by a later read of the file once a room makes
+way. A read cancelled before it ends lets go of the wait it started, which is
+then dropped unless another read still holds it, or a read that finished or
+`joinSwarm` made it. Aborting a `signal` after the join does not leave the
+room; `client.close()` leaves every room. A read reports `Swarm room <tag>` in
+its progress once it resolves its file, and the room's links carry data
+channels labelled `ant-swarm-<tag>`.
 
 ## Public metadata names
 

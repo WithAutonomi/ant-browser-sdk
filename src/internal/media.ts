@@ -19,6 +19,8 @@ interface MediaSession {
 const KEEP_AWAKE_MS = 10_000;
 /** What the page sends the worker to keep it running; the worker need only receive it. */
 const KEEP_AWAKE_MESSAGE = { type: "autonomi-stream-awake" } as const;
+/** What the worker sends on a range's port when its response is cancelled. */
+const RANGE_CANCEL_MESSAGE = "autonomi-file-range-cancel";
 
 /** File extensions treated as playable media when the content type says nothing. */
 const MEDIA_EXTENSION = /\.(mp4|m4v|m4a|webm|ogv|ogg|oga|mov|mp3|wav|flac|aac|mkv)$/i;
@@ -35,11 +37,12 @@ export function isPlayableMedia(file: Pick<PublicFileReader, "name" | "contentTy
  * playback can start as soon as the element is attached. Failures are the
  * player's to discover and report; this never throws.
  */
-export async function primePlayback(reader: PublicFileReader): Promise<void> {
+export async function primePlayback(reader: PublicFileReader, signal?: AbortSignal): Promise<void> {
   const head = Math.min(reader.size, SDK_LIMITS.mediaPrimeHeadBytes);
   const tailStart = Math.max(head, reader.size - SDK_LIMITS.mediaPrimeTailBytes);
-  const reads = [reader.read(0, head)];
-  if (tailStart < reader.size) reads.push(reader.read(tailStart, reader.size - tailStart));
+  const options = signal ? { signal } : {};
+  const reads = [reader.read(0, head, options)];
+  if (tailStart < reader.size) reads.push(reader.read(tailStart, reader.size - tailStart, options));
   await Promise.allSettled(reads);
 }
 
@@ -158,7 +161,15 @@ export class MediaBridge {
       }
       const session = this.#sessions.get(data.sessionId);
       if (!session) return;
-      const bytes = await session.reader.read(start, length);
+      // The worker cancels the range on this port when the media element no
+      // longer wants it, as on a seek; the read is cancelled with it.
+      const cancel = new AbortController();
+      port.onmessage = (message: MessageEvent<unknown>) => {
+        if ((message.data as { type?: string } | null)?.type === RANGE_CANCEL_MESSAGE) {
+          cancel.abort(new DOMException("The media request was cancelled", "AbortError"));
+        }
+      };
+      const bytes = await session.reader.read(start, length, { signal: cancel.signal });
       const owned =
         bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
           ? bytes
@@ -166,6 +177,8 @@ export class MediaBridge {
       port.postMessage({ ok: true, bytes: owned.buffer }, [owned.buffer]);
     } catch (error) {
       port.postMessage({ ok: false, error: errorMessage(error) });
+    } finally {
+      port.onmessage = null;
     }
   };
 

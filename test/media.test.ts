@@ -100,6 +100,46 @@ describe("MediaBridge service-worker registration", () => {
     expect(listeners.size).toBe(0);
   });
 
+  it("cancels a range read when the worker cancels its range", async () => {
+    const worker = serviceWorker(defaultWorkerUrl);
+    const sdkRegistration = registration(rootScopeUrl, worker);
+    const container = serviceWorkerContainer({
+      registrations: [sdkRegistration], ready: sdkRegistration, controller: worker,
+    });
+    let listener: ((event: unknown) => Promise<void>) | undefined;
+    vi.mocked(container.addEventListener).mockImplementation((type, added) => {
+      if (type === "message") listener = added as unknown as (event: unknown) => Promise<void>;
+    });
+    stubBrowser(container);
+    let seen: AbortSignal | undefined;
+    const raw: RawFileReader = {
+      name: "movie.mp4", size: 1_024, contentType: "video/mp4",
+      readRange: vi.fn((_start: number, _length: number, options?: { signal?: AbortSignal }) => {
+        seen = options?.signal;
+        return new Promise<Uint8Array>(() => undefined);
+      }),
+      pipeTo: vi.fn(), close: vi.fn(), free: vi.fn(),
+    };
+    const bridge = new MediaBridge();
+    const source = await bridge.attach(createPublicFileReader(raw, "ab".repeat(32)), {});
+    const sessionId = new URL(source.url).pathname.split("/")[2];
+    const channel = new MessageChannel();
+    const replies: unknown[] = [];
+    channel.port1.onmessage = (event) => replies.push(event.data);
+    const answered = listener!({
+      data: { type: "autonomi-file-range", sessionId, start: 0, length: 16 },
+      ports: [channel.port2],
+    });
+    await vi.waitFor(() => expect(raw.readRange).toHaveBeenCalledOnce());
+    expect(seen?.aborted).toBe(false);
+    channel.port1.postMessage({ type: "autonomi-file-range-cancel" });
+    await answered;
+    expect(seen?.aborted).toBe(true);
+    await vi.waitFor(() => expect(replies).toEqual([expect.objectContaining({ ok: false })]));
+    channel.port1.close();
+    bridge.close();
+  });
+
   it("does nothing more once its worker controls the page", async () => {
     const worker = serviceWorker(defaultWorkerUrl);
     const sdkRegistration = registration(rootScopeUrl, worker);
@@ -214,21 +254,35 @@ describe("playback priming", () => {
     const { reader, readRange } = readerOf(size);
     await primePlayback(reader);
     expect(readRange.mock.calls).toEqual([
-      [0, SDK_LIMITS.mediaPrimeHeadBytes],
-      [size - SDK_LIMITS.mediaPrimeTailBytes, SDK_LIMITS.mediaPrimeTailBytes],
+      [0, SDK_LIMITS.mediaPrimeHeadBytes, { signal: undefined }],
+      [size - SDK_LIMITS.mediaPrimeTailBytes, SDK_LIMITS.mediaPrimeTailBytes, { signal: undefined }],
     ]);
   });
 
   it("reads a small file once and never overlaps head and tail", async () => {
     const { reader, readRange } = readerOf(4_000);
     await primePlayback(reader);
-    expect(readRange.mock.calls).toEqual([[0, 4_000]]);
+    expect(readRange.mock.calls).toEqual([[0, 4_000, { signal: undefined }]]);
     const middle = readerOf(SDK_LIMITS.mediaPrimeHeadBytes + 10);
     await primePlayback(middle.reader);
     expect(middle.readRange.mock.calls).toEqual([
-      [0, SDK_LIMITS.mediaPrimeHeadBytes],
-      [SDK_LIMITS.mediaPrimeHeadBytes, 10],
+      [0, SDK_LIMITS.mediaPrimeHeadBytes, { signal: undefined }],
+      [SDK_LIMITS.mediaPrimeHeadBytes, 10, { signal: undefined }],
     ]);
+  });
+
+  it("cancels both reads with its signal", async () => {
+    const signals: AbortSignal[] = [];
+    const { reader } = readerOf(100 * 1024 * 1024, vi.fn((_start: number, _length: number, options?: { signal?: AbortSignal }) => {
+      if (options?.signal) signals.push(options.signal);
+      return new Promise<Uint8Array>(() => undefined);
+    }));
+    const controller = new AbortController();
+    const priming = primePlayback(reader, controller.signal);
+    expect(signals).toHaveLength(2);
+    controller.abort();
+    await expect(priming).resolves.toBeUndefined();
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
   });
 
   it("never throws: a failed read is left for the player to report", async () => {

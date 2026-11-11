@@ -45,6 +45,7 @@ const state = vi.hoisted(() => ({
     getPointer: ReturnType<typeof vi.fn>;
     createPointer: ReturnType<typeof vi.fn>;
     joinSwarm: ReturnType<typeof vi.fn>;
+    stopSwarm: ReturnType<typeof vi.fn>;
     swarmStats: ReturnType<typeof vi.fn>;
     swarmRoomStats: ReturnType<typeof vi.fn>;
   }>,
@@ -65,6 +66,7 @@ vi.mock("../src/internal/runtime.js", () => {
     getPointer = vi.fn();
     createPointer = vi.fn();
     joinSwarm = vi.fn(async () => undefined);
+    stopSwarm = vi.fn();
     swarmStats = vi.fn();
     swarmRoomStats = vi.fn(() => []);
 
@@ -446,7 +448,7 @@ describe("AutonomiClient", () => {
     raw.openPrivateFile.mockResolvedValue({ size: 12, name: "secret.txt", contentType: "text/plain",
       readRange: vi.fn(), close: vi.fn(), free: vi.fn() });
     const reader = await client.openFile(privateFile);
-    expect(raw.openPrivateFile).toHaveBeenCalledWith({ data_map: dataMap, name: "secret.txt", content_type: "text/plain" }, expect.any(Function), { streaming: false });
+    expect(raw.openPrivateFile).toHaveBeenCalledWith({ data_map: dataMap, name: "secret.txt", content_type: "text/plain" }, expect.any(Function), { streaming: false, signal: expect.any(AbortSignal) });
     expect(reader.address).toBe("");
     reader.close();
 
@@ -483,7 +485,7 @@ describe("AutonomiClient", () => {
     raw.openPrivateFile.mockResolvedValue({ size: 12, name: "a.jpg", contentType: "image/jpeg",
       readRange: vi.fn(), close: vi.fn(), free: vi.fn() });
     const reader = await client.openFile(embedded);
-    expect(raw.openPrivateFile).toHaveBeenCalledWith({ data_map: dataMap, name: "a.jpg", content_type: "" }, expect.any(Function), { streaming: false });
+    expect(raw.openPrivateFile).toHaveBeenCalledWith({ data_map: dataMap, name: "a.jpg", content_type: "" }, expect.any(Function), { streaming: false, signal: expect.any(AbortSignal) });
     reader.close();
 
     const { dataMap: _withheld, ...withoutDataMap } = embedded;
@@ -1108,8 +1110,8 @@ describe("terminal operation events", () => {
       const source = await client.createMediaSource(file.address);
       await Promise.resolve();
       expect(readRange.mock.calls).toEqual([
-        [0, SDK_LIMITS.mediaPrimeHeadBytes],
-        [50_000_000 - SDK_LIMITS.mediaPrimeTailBytes, SDK_LIMITS.mediaPrimeTailBytes],
+        [0, SDK_LIMITS.mediaPrimeHeadBytes, { signal: expect.any(AbortSignal) }],
+        [50_000_000 - SDK_LIMITS.mediaPrimeTailBytes, SDK_LIMITS.mediaPrimeTailBytes, { signal: expect.any(AbortSignal) }],
       ]);
       source.close();
 
@@ -1154,18 +1156,49 @@ describe("terminal operation events", () => {
       await settle();
       // Both started: neither the worker nor the reader waits for the other.
       expect(getRegistrations).toHaveBeenCalledOnce();
-      expect(raw.openPublicFile).toHaveBeenCalledWith(expect.anything(), expect.any(Function), { streaming: false });
+      expect(raw.openPublicFile).toHaveBeenCalledWith(expect.anything(), expect.any(Function), { streaming: false, signal: expect.any(AbortSignal) });
       opened({ size: 50_000_000, name: "movie.mp4", contentType: "video/mp4", readRange, close: vi.fn(), free: vi.fn() });
       await settle();
       // The head and tail are being read while the worker is still installing.
       expect(readRange.mock.calls).toEqual([
-        [0, SDK_LIMITS.mediaPrimeHeadBytes],
-        [50_000_000 - SDK_LIMITS.mediaPrimeTailBytes, SDK_LIMITS.mediaPrimeTailBytes],
+        [0, SDK_LIMITS.mediaPrimeHeadBytes, { signal: expect.any(AbortSignal) }],
+        [50_000_000 - SDK_LIMITS.mediaPrimeTailBytes, SDK_LIMITS.mediaPrimeTailBytes, { signal: expect.any(AbortSignal) }],
       ]);
       registrations([registration]);
       const source = await creating;
       expect(source.url).toContain("https://app.example/__autonomi_stream/");
       source.close();
+    } finally {
+      vi.unstubAllGlobals();
+      client.close();
+    }
+  });
+
+  it("aborts its priming reads when a media setup is cancelled while the worker installs", async () => {
+    const client = await AutonomiClient.connect(endpoint);
+    const raw = state.networks.at(-1)!;
+    const signals: AbortSignal[] = [];
+    const readRange = vi.fn((_start: number, _length: number, options?: { signal?: AbortSignal }) => {
+      if (options?.signal) signals.push(options.signal);
+      return new Promise<Uint8Array>(() => undefined);
+    });
+    raw.openPublicFile.mockResolvedValue({ size: 50_000_000, name: "movie.mp4", contentType: "video/mp4", readRange, close: vi.fn(), free: vi.fn() });
+    const worker = { scriptURL: "https://app.example/autonomi-stream-sw.js" } as ServiceWorker;
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("location", { href: "https://app.example/player", origin: "https://app.example" });
+    vi.stubGlobal("navigator", { serviceWorker: {
+      getRegistrations: vi.fn(() => new Promise<ServiceWorkerRegistration[]>(() => undefined)),
+      getRegistration: vi.fn(), register: vi.fn(), ready: new Promise(() => undefined), controller: worker,
+      addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    } });
+    try {
+      const controller = new AbortController();
+      const creating = client.createMediaSource(file.address, { signal: controller.signal });
+      await vi.waitFor(() => expect(readRange).toHaveBeenCalledTimes(2));
+      expect(signals.map((signal) => signal.aborted)).toEqual([false, false]);
+      controller.abort();
+      await expect(creating).rejects.toMatchObject({ name: "AbortError" });
+      expect(signals.map((signal) => signal.aborted)).toEqual([true, true]);
     } finally {
       vi.unstubAllGlobals();
       client.close();
@@ -1203,7 +1236,7 @@ describe("terminal operation events", () => {
     events.length = 0;
     await expect(client.createMediaSource(file, { onProgress })).rejects.toMatchObject({ code: "OPEN_FILE_FAILED" });
     // Media opens a plain reader: streaming mode delayed the first frame (ADR-0003).
-    expect(state.networks.at(-1)!.openPublicFile).toHaveBeenCalledWith(expect.anything(), expect.any(Function), { streaming: false });
+    expect(state.networks.at(-1)!.openPublicFile).toHaveBeenCalledWith(expect.anything(), expect.any(Function), { streaming: false, signal: expect.any(AbortSignal) });
     const terminal = events.filter((event) => event.status !== "running");
     expect(terminal.map((event) => event.operation)).toEqual(["open-file", "media"]);
     expect(terminal[0]!.parentOperationId).toBe(terminal[1]!.operationId);
@@ -1252,7 +1285,7 @@ it("translates public file metadata into the existing wire format for downloads 
   raw.openPublicFile.mockResolvedValue({ size: file.size, name: file.name, contentType: file.contentType,
     readRange: vi.fn(), close: vi.fn(), free: vi.fn() });
   const reader = await client.openFile(file);
-  expect(raw.openPublicFile).toHaveBeenCalledWith({ address: file.address, name: file.name, content_type: file.contentType }, expect.any(Function), { streaming: false });
+  expect(raw.openPublicFile).toHaveBeenCalledWith({ address: file.address, name: file.name, content_type: file.contentType }, expect.any(Function), { streaming: false, signal: expect.any(AbortSignal) });
   reader.close();
   raw.findClosest.mockResolvedValue({ nodes: [rawNode], queried: ["peer"], failures: [{ peerId: "failed-peer", message: "timeout" }] } as never);
   expect(await client.findClosest(file.address)).toEqual({ nodes: [downloaded.dataMapNode], queried: ["peer"], failures: [{ peerId: "failed-peer", message: "timeout" }] });
@@ -1697,6 +1730,8 @@ it("settles and persists a submitted pointer payment when the client closes", as
   await vi.waitFor(() => expect(payment.pay).toHaveBeenCalledOnce());
   client.close();
   expect(raw.closed).toBe(false);
+  // Sharing stops at once all the same: only the transport waits for the write.
+  expect(raw.stopSwarm).toHaveBeenCalledOnce();
   release();
   await expect(pending).resolves.toMatchObject({ pointer: { counter: "0" } });
   expect(raw.closed).toBe(true);
@@ -1762,9 +1797,69 @@ describe("swarm", () => {
     const raw = state.networks[0]!;
     await expect(client.joinSwarm(`0x${file.address.toUpperCase()}`, { onProgress: (event) => events.push(event) })).resolves.toBeUndefined();
     await client.joinSwarm(file);
-    expect(raw.joinSwarm.mock.calls).toEqual([[file.address], [file.address]]);
+    expect(raw.joinSwarm.mock.calls).toEqual([
+      [file.address, { signal: expect.any(AbortSignal) }],
+      [file.address, { signal: expect.any(AbortSignal) }],
+    ]);
     expect(events.at(-1)).toMatchObject({ operation: "swarm", status: "succeeded" });
     client.close();
+  });
+
+  it("cancels the core's join with the caller's signal and keeps the network until the join settles", async () => {
+    const client = await AutonomiClient.connect(endpoint);
+    const raw = state.networks[0]!;
+    let release!: () => void;
+    let seen: AbortSignal | undefined;
+    raw.joinSwarm.mockImplementationOnce((_address: string, options?: { signal?: AbortSignal }) => {
+      seen = options?.signal;
+      return new Promise<void>((resolve) => { release = resolve; });
+    });
+    const controller = new AbortController();
+    const pending = client.joinSwarm(file.address, { signal: controller.signal });
+    await vi.waitFor(() => expect(raw.joinSwarm).toHaveBeenCalledOnce());
+    expect(seen?.aborted).toBe(false);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    // The core's join sees the cancellation, so it can stop before it joins.
+    expect(seen?.aborted).toBe(true);
+    client.close();
+    expect(raw.closed).toBe(true);
+    expect(raw.freed).toBe(false);
+    release();
+    await vi.waitFor(() => expect(raw.freed).toBe(true));
+  });
+
+  it("cancels the core's open with the caller's signal, so a cancelled open joins no room", async () => {
+    const client = await AutonomiClient.connect(endpoint);
+    const raw = state.networks[0]!;
+    let seen: AbortSignal | undefined;
+    raw.openPublicFile.mockImplementationOnce((_file: unknown, _report: unknown, options?: { signal?: AbortSignal }) => {
+      seen = options?.signal;
+      return new Promise(() => undefined);
+    });
+    const controller = new AbortController();
+    const pending = client.openFile(file.address, { signal: controller.signal });
+    await vi.waitFor(() => expect(raw.openPublicFile).toHaveBeenCalledOnce());
+    expect(seen?.aborted).toBe(false);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(seen?.aborted).toBe(true);
+    client.close();
+  });
+
+  it("cancels a join in flight when the client closes", async () => {
+    const client = await AutonomiClient.connect(endpoint);
+    const raw = state.networks[0]!;
+    let seen: AbortSignal | undefined;
+    raw.joinSwarm.mockImplementationOnce((_address: string, options?: { signal?: AbortSignal }) => {
+      seen = options?.signal;
+      return new Promise<void>(() => undefined);
+    });
+    const pending = client.joinSwarm(file.address);
+    await vi.waitFor(() => expect(raw.joinSwarm).toHaveBeenCalledOnce());
+    client.close();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(seen?.aborted).toBe(true);
   });
 
   it("fails a join with SWARM_FAILED, keeps its cause, and honours cancellation", async () => {

@@ -78,7 +78,7 @@ describe("PublicFileReader", () => {
     };
     const reader = createPublicFileReader(raw, "ab".repeat(32));
     await reader.read(start, 16);
-    expect(raw.readRange).toHaveBeenCalledWith(start, 16);
+    expect(raw.readRange).toHaveBeenCalledWith(start, 16, { signal: undefined });
     const writable = new WritableStream<Uint8Array>();
     const progress = vi.fn();
     await expect(reader.pipeTo(writable, { start, end: start + 16, onProgress: progress }))
@@ -164,6 +164,53 @@ describe("PublicFileReader", () => {
     await expect(reader.pipeTo(locked)).rejects.toMatchObject({ code: "OPEN_FILE_FAILED" });
     owner.releaseLock();
     expect(raw.pipeTo).toHaveBeenCalledTimes(2);
+    reader.close();
+  });
+
+  it("passes a read's signal to the core, so a read cancelled first does not start", async () => {
+    let seen: AbortSignal | undefined;
+    const raw = {
+      name: "file", size: 12, contentType: "application/octet-stream",
+      readRange: vi.fn((_start: number, _length: number, options?: { signal?: AbortSignal }) => {
+        seen = options?.signal;
+        return new Promise<Uint8Array>(() => undefined);
+      }),
+      pipeTo: vi.fn(), close: vi.fn(), free: vi.fn(),
+    };
+    const reader = createPublicFileReader(raw, "ab".repeat(32));
+    const controller = new AbortController();
+    const read = reader.read(0, 1, { signal: controller.signal });
+    expect(seen?.aborted).toBe(false);
+    controller.abort("stop");
+    await expect(read).rejects.toBe("stop");
+    expect(seen?.aborted).toBe(true);
+    reader.close();
+  });
+
+  it("aborts the read in flight when a stream is cancelled or its signal aborts", async () => {
+    const signals: AbortSignal[] = [];
+    const raw = {
+      name: "file", size: 12, contentType: "application/octet-stream",
+      readRange: vi.fn((_start: number, _length: number, options?: { signal?: AbortSignal }) => {
+        if (options?.signal) signals.push(options.signal);
+        return new Promise<Uint8Array>(() => undefined);
+      }),
+      pipeTo: vi.fn(), close: vi.fn(), free: vi.fn(),
+    };
+    const reader = createPublicFileReader(raw, "ab".repeat(32));
+    const cancelled = reader.stream().getReader();
+    void cancelled.read();
+    await vi.waitFor(() => expect(signals).toHaveLength(1));
+    await cancelled.cancel();
+    expect(signals[0]?.aborted).toBe(true);
+
+    const controller = new AbortController();
+    const aborted = reader.stream({ signal: controller.signal }).getReader();
+    const pending = aborted.read();
+    await vi.waitFor(() => expect(signals).toHaveLength(2));
+    controller.abort("stop");
+    await expect(pending).rejects.toBe("stop");
+    expect(signals[1]?.aborted).toBe(true);
     reader.close();
   });
 
