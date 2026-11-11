@@ -145,6 +145,9 @@ export interface CoreSwarmDiscoveryStats {
 export interface CoreSwarmStats {
   records_from_peers: number; bytes_from_peers: number; records_rejected: number; asks_busy: number; asks_missing: number;
   asks_failed: number; records_served: number; bytes_served: number; links: number; rooms: number;
+  reads_held: number; reads_not_offered: number; reads_links_full: number; reads_receiving_full: number;
+  reads_hidden: number; refused_missing: number; refused_busy_link: number; refused_busy_reading: number;
+  refused_busy_uploads: number;
   discovery: CoreSwarmDiscoveryStats;
 }
 
@@ -169,8 +172,13 @@ export function swarmStatsFromCore(stats: CoreSwarmStats): SwarmStats {
   return {
     recordsFromPeers: stats.records_from_peers, bytesFromPeers: stats.bytes_from_peers,
     recordsRejected: stats.records_rejected, asksBusy: stats.asks_busy, asksMissing: stats.asks_missing,
-    asksFailed: stats.asks_failed, recordsServed: stats.records_served, bytesServed: stats.bytes_served,
-    links: stats.links, rooms: stats.rooms, discovery: discoveryFromCore(stats.discovery),
+    asksFailed: stats.asks_failed, readsHeld: stats.reads_held, readsNotOffered: stats.reads_not_offered,
+    readsLinksFull: stats.reads_links_full, readsReceivingFull: stats.reads_receiving_full,
+    readsHidden: stats.reads_hidden, refusedMissing: stats.refused_missing,
+    refusedBusyLink: stats.refused_busy_link, refusedBusyReading: stats.refused_busy_reading,
+    refusedBusyUploads: stats.refused_busy_uploads, recordsServed: stats.records_served,
+    bytesServed: stats.bytes_served, links: stats.links, rooms: stats.rooms,
+    discovery: discoveryFromCore(stats.discovery),
   };
 }
 

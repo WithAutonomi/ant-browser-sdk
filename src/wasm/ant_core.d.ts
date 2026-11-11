@@ -62,8 +62,10 @@ export class BrowserFileReader {
     /**
      * Read up to 4 MiB. Positions above 4 GiB are supported without truncation.
      * Fractions, negatives, and integers not exactly representable in JS fail.
+     * `options` is `{ signal? }`: an AbortSignal that cancels the read. A read
+     * cancelled before it starts does not join the file's room again.
      */
-    readRange(start: number, length: number): Promise<Uint8Array>;
+    readRange(start: number, length: number, options?: any | null): Promise<Uint8Array>;
     readonly contentType: string;
     readonly name: string;
     /**
@@ -177,9 +179,15 @@ export class BrowserNetworkClient {
      * it can serve this one, and this one them. Every read of the file does
      * this itself; joining before a read gives the client time to meet the
      * others first, so more of the file comes from them. Reads the file's
-     * DataMap, whose root names the room.
+     * DataMap, whose root names the room. `options` is `{ signal? }`: an
+     * AbortSignal that cancels the join. A join aborted before it has the
+     * root map stops reading it and joins no room, so nothing looks up the
+     * room; once it has joined, aborting changes nothing.
+     *
+     * Errors are JavaScript values so an AbortSignal's reason reaches the
+     * caller.
      */
-    joinSwarm(address: string): Promise<void>;
+    joinSwarm(address: string, options?: any | null): Promise<void>;
     /**
      * Construct a reusable client around stable WebRTC Direct seed addresses.
      */
@@ -192,7 +200,10 @@ export class BrowserNetworkClient {
     /**
      * Resolve and validate a public file for random-access range reads.
      * `options` is an object of `BrowserFileReaderOptions`, such as
-     * `{ streaming: true }`; omitted fields take their defaults.
+     * `{ streaming: true }`; omitted fields take their defaults. Its
+     * `signal`, an AbortSignal, cancels the open: an open cancelled before
+     * it joins the file's swarm room joins none. Errors are JavaScript values
+     * so an AbortSignal's reason reaches the caller.
      */
     openPublicFile(file: any, on_progress?: Function | null, options?: any | null): Promise<BrowserFileReader>;
     /**
@@ -222,6 +233,20 @@ export class BrowserNetworkClient {
      * Follow a chain of pointers to the target at its end.
      */
     resolvePointer(address: string): Promise<any>;
+    /**
+     * Sets how many records this client sends other readers at once while
+     * downloads of its own run: from 0 to 4 (more is taken as 4), and 1
+     * until set. A client not reading sends 4. Sends already running finish.
+     */
+    setSwarmUploadsWhileReading(uploads: number): void;
+    /**
+     * Stop sharing now: leave every swarm room, close every link to another
+     * reader and join no room after, while the connections to the nodes
+     * stay open for the operations still running, such as a paid write
+     * still settling. Reads go on, from the nodes alone. `close` does this
+     * too.
+     */
+    stopSwarm(): void;
     /**
      * Store a pointer state already paid for, from the `record` and `proof`
      * an earlier write handed to its `onPaid` callback or
@@ -407,30 +432,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
-    readonly __wbg_browsernetworkclient_free: (a: number, b: number) => void;
-    readonly browsernetworkclient_close: (a: number) => void;
-    readonly browsernetworkclient_connect: (a: number, b: number) => any;
-    readonly browsernetworkclient_createPointer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any, i: any, j: number) => any;
-    readonly browsernetworkclient_downloadPrivateFile: (a: number, b: any, c: number, d: number, e: number) => any;
-    readonly browsernetworkclient_downloadPublicFile: (a: number, b: any, c: number, d: number, e: number) => any;
-    readonly browsernetworkclient_findClosest: (a: number, b: number, c: number, d: number) => any;
-    readonly browsernetworkclient_getPointer: (a: number, b: number, c: number) => any;
-    readonly browsernetworkclient_joinSwarm: (a: number, b: number, c: number) => any;
-    readonly browsernetworkclient_new: (a: any) => [number, number, number];
-    readonly browsernetworkclient_openPrivateFile: (a: number, b: any, c: number, d: number) => any;
-    readonly browsernetworkclient_openPublicFile: (a: number, b: any, c: number, d: number) => any;
-    readonly browsernetworkclient_pointerFinality: (a: number, b: number, c: number) => any;
-    readonly browsernetworkclient_resolvePointer: (a: number, b: number, c: number) => any;
-    readonly browsernetworkclient_storePaidPointer: (a: number, b: number, c: number, d: number, e: number, f: any) => any;
-    readonly browsernetworkclient_swarmRoomStats: (a: number) => [number, number, number];
-    readonly browsernetworkclient_swarmStats: (a: number) => [number, number, number];
-    readonly browsernetworkclient_transferPointer: (a: number, b: number, c: number, d: number, e: number, f: any, g: any, h: number) => any;
-    readonly browsernetworkclient_updatePointer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any, i: any, j: number) => any;
-    readonly browsernetworkclient_uploadPublicFile: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any, i: any, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => any;
-    readonly browsernetworkclient_uploadRecords: (a: number, b: any, c: any, d: any, e: any, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => any;
-    readonly browsernetworkclient_uploadStagedPublicFile: (a: number, b: any, c: any, d: any, e: any, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => any;
-    readonly pointerAddress: (a: number, b: number) => [number, number, number, number];
-    readonly recoverPointerPayment: (a: number, b: number, c: any) => [number, number, number];
+    readonly browsernetworkclient_reconcileFailedUploadPayment: (a: number, b: number, c: number, d: any, e: any) => any;
     readonly __wbg_browserfileencryptor_free: (a: number, b: number) => void;
     readonly __wbg_browserfilereader_free: (a: number, b: number) => void;
     readonly __wbg_browseriterativelookup_free: (a: number, b: number) => void;
@@ -441,14 +443,13 @@ export interface InitOutput {
     readonly browserfilereader_contentType: (a: number) => [number, number];
     readonly browserfilereader_name: (a: number) => [number, number];
     readonly browserfilereader_pipeTo: (a: number, b: any, c: number) => any;
-    readonly browserfilereader_readRange: (a: number, b: number, c: number) => any;
+    readonly browserfilereader_readRange: (a: number, b: number, c: number, d: number) => any;
     readonly browserfilereader_size: (a: number) => number;
     readonly browseriterativelookup_addCandidates: (a: number, b: any) => [number, number];
     readonly browseriterativelookup_new: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly browseriterativelookup_queriedPeers: (a: number) => [number, number, number];
     readonly browseriterativelookup_results: (a: number) => [number, number, number];
     readonly browseriterativelookup_run: (a: number, b: any) => any;
-    readonly browsernetworkclient_reconcileFailedUploadPayment: (a: number, b: number, c: number, d: any, e: any) => any;
     readonly contentAddress: (a: number, b: number) => [number, number];
     readonly createFileLink: (a: number, b: number) => [number, number, number, number];
     readonly createManifest: (a: any) => [number, number, number];
@@ -468,6 +469,32 @@ export interface InitOutput {
     readonly verifyRecord: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly verifyStorageQuote: (a: any, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly webRtcDirectV2ServerCredential: (a: number, b: number) => [number, number, number, number];
+    readonly __wbg_browsernetworkclient_free: (a: number, b: number) => void;
+    readonly browsernetworkclient_close: (a: number) => void;
+    readonly browsernetworkclient_connect: (a: number, b: number) => any;
+    readonly browsernetworkclient_createPointer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any, i: any, j: number) => any;
+    readonly browsernetworkclient_downloadPrivateFile: (a: number, b: any, c: number, d: number, e: number) => any;
+    readonly browsernetworkclient_downloadPublicFile: (a: number, b: any, c: number, d: number, e: number) => any;
+    readonly browsernetworkclient_findClosest: (a: number, b: number, c: number, d: number) => any;
+    readonly browsernetworkclient_getPointer: (a: number, b: number, c: number) => any;
+    readonly browsernetworkclient_joinSwarm: (a: number, b: number, c: number, d: number) => any;
+    readonly browsernetworkclient_new: (a: any) => [number, number, number];
+    readonly browsernetworkclient_openPrivateFile: (a: number, b: any, c: number, d: number) => any;
+    readonly browsernetworkclient_openPublicFile: (a: number, b: any, c: number, d: number) => any;
+    readonly browsernetworkclient_pointerFinality: (a: number, b: number, c: number) => any;
+    readonly browsernetworkclient_resolvePointer: (a: number, b: number, c: number) => any;
+    readonly browsernetworkclient_setSwarmUploadsWhileReading: (a: number, b: number) => void;
+    readonly browsernetworkclient_stopSwarm: (a: number) => void;
+    readonly browsernetworkclient_storePaidPointer: (a: number, b: number, c: number, d: number, e: number, f: any) => any;
+    readonly browsernetworkclient_swarmRoomStats: (a: number) => [number, number, number];
+    readonly browsernetworkclient_swarmStats: (a: number) => [number, number, number];
+    readonly browsernetworkclient_transferPointer: (a: number, b: number, c: number, d: number, e: number, f: any, g: any, h: number) => any;
+    readonly browsernetworkclient_updatePointer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any, i: any, j: number) => any;
+    readonly browsernetworkclient_uploadPublicFile: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any, i: any, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => any;
+    readonly browsernetworkclient_uploadRecords: (a: number, b: any, c: any, d: any, e: any, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => any;
+    readonly browsernetworkclient_uploadStagedPublicFile: (a: number, b: any, c: any, d: any, e: any, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => any;
+    readonly pointerAddress: (a: number, b: number) => [number, number, number, number];
+    readonly recoverPointerPayment: (a: number, b: number, c: any) => [number, number, number];
     readonly BrotliDecoderCreateInstance: (a: number, b: number, c: number) => number;
     readonly BrotliDecoderDecompress: (a: number, b: number, c: number, d: number) => number;
     readonly BrotliDecoderDecompressPrealloc: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => void;

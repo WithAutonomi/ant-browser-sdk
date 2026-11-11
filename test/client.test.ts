@@ -1713,7 +1713,10 @@ describe("swarm", () => {
   };
   const coreStats = {
     records_from_peers: 16, bytes_from_peers: 17, records_rejected: 18, asks_busy: 19, asks_missing: 20,
-    asks_failed: 21, records_served: 22, bytes_served: 23, links: 24, rooms: 25, discovery: coreDiscovery,
+    asks_failed: 21, records_served: 22, bytes_served: 23, links: 24, rooms: 25,
+    reads_held: 32, reads_not_offered: 33, reads_links_full: 34, reads_receiving_full: 35, reads_hidden: 36,
+    refused_missing: 37, refused_busy_link: 38, refused_busy_reading: 39, refused_busy_uploads: 40,
+    discovery: coreDiscovery,
   };
   const coreRoom = {
     tag: "ab12", records_from_peers: 26, bytes_from_peers: 27, records_rejected: 28, records_served: 29,
@@ -1727,6 +1730,8 @@ describe("swarm", () => {
     expect(stats).toEqual({
       recordsFromPeers: 16, bytesFromPeers: 17, recordsRejected: 18, asksBusy: 19, asksMissing: 20,
       asksFailed: 21, recordsServed: 22, bytesServed: 23, links: 24, rooms: 25,
+      readsHeld: 32, readsNotOffered: 33, readsLinksFull: 34, readsReceivingFull: 35, readsHidden: 36,
+      refusedMissing: 37, refusedBusyLink: 38, refusedBusyReading: 39, refusedBusyUploads: 40,
       discovery: {
         lookups: 1, announces: 2, announcesFailed: 3, announcesTimedOut: 4, announcesRefused: 5,
         bytesSent: 6, bytesReceived: 7, offersMade: 8, offersDelivered: 9, offersReceived: 10,

@@ -1055,7 +1055,8 @@ deploying an application:
 `client.joinSwarm(file)` joins a public file's room before a read, giving the
 client time to meet the others first, so more of the file comes from them.
 `client.swarmStats()` reports what this client fetched from and served to
-other readers since it connected, and what finding them took;
+other readers since it connected, why reads asked no reader (`reads*`) and why
+it turned other readers' asks down (`refused*`), and what finding them took;
 `client.swarmRoomStats()` reports the same per room, with each open link and
 the peer it reaches. Both return frozen snapshots.
 

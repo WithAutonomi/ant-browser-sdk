@@ -267,14 +267,18 @@ it("reports the packaged core's swarm statistics with exactly the fields the SDK
     // A client that has read nothing: every counter zero, and no field the SDK does not map.
     expect(core).toEqual({
       ...zeros(["records_from_peers", "bytes_from_peers", "records_rejected", "asks_busy", "asks_missing",
-        "asks_failed", "records_served", "bytes_served", "links", "rooms"]),
+        "asks_failed", "records_served", "bytes_served", "links", "rooms", "reads_held", "reads_not_offered",
+        "reads_links_full", "reads_receiving_full", "reads_hidden", "refused_missing", "refused_busy_link",
+        "refused_busy_reading", "refused_busy_uploads"]),
       discovery: zeros(["lookups", "announces", "announces_failed", "announces_timed_out", "announces_refused",
         "bytes_sent", "bytes_received", "offers_made", "offers_delivered", "offers_received", "answers_sent",
         "answers_received", "channels_opened", "links_proven", "links_failed"]),
     });
     expect(swarmStatsFromCore(core)).toEqual({
       ...zeros(["recordsFromPeers", "bytesFromPeers", "recordsRejected", "asksBusy", "asksMissing",
-        "asksFailed", "recordsServed", "bytesServed", "links", "rooms"]),
+        "asksFailed", "recordsServed", "bytesServed", "links", "rooms", "readsHeld", "readsNotOffered",
+        "readsLinksFull", "readsReceivingFull", "readsHidden", "refusedMissing", "refusedBusyLink",
+        "refusedBusyReading", "refusedBusyUploads"]),
       discovery: zeros(["lookups", "announces", "announcesFailed", "announcesTimedOut", "announcesRefused",
         "bytesSent", "bytesReceived", "offersMade", "offersDelivered", "offersReceived", "answersSent",
         "answersReceived", "channelsOpened", "linksProven", "linksFailed"]),

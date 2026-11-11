@@ -151,12 +151,15 @@ export class BrowserFileReader {
     /**
      * Read up to 4 MiB. Positions above 4 GiB are supported without truncation.
      * Fractions, negatives, and integers not exactly representable in JS fail.
+     * `options` is `{ signal? }`: an AbortSignal that cancels the read. A read
+     * cancelled before it starts does not join the file's room again.
      * @param {number} start
      * @param {number} length
+     * @param {any | null} [options]
      * @returns {Promise<Uint8Array>}
      */
-    readRange(start, length) {
-        const ret = wasm.browserfilereader_readRange(this.__wbg_ptr, start, length);
+    readRange(start, length, options) {
+        const ret = wasm.browserfilereader_readRange(this.__wbg_ptr, start, length, isLikeNone(options) ? 0 : addToExternrefTable0(options));
         return ret;
     }
     /**
@@ -385,14 +388,21 @@ export class BrowserNetworkClient {
      * it can serve this one, and this one them. Every read of the file does
      * this itself; joining before a read gives the client time to meet the
      * others first, so more of the file comes from them. Reads the file's
-     * DataMap, whose root names the room.
+     * DataMap, whose root names the room. `options` is `{ signal? }`: an
+     * AbortSignal that cancels the join. A join aborted before it has the
+     * root map stops reading it and joins no room, so nothing looks up the
+     * room; once it has joined, aborting changes nothing.
+     *
+     * Errors are JavaScript values so an AbortSignal's reason reaches the
+     * caller.
      * @param {string} address
+     * @param {any | null} [options]
      * @returns {Promise<void>}
      */
-    joinSwarm(address) {
+    joinSwarm(address, options) {
         const ptr0 = passStringToWasm0(address, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.browsernetworkclient_joinSwarm(this.__wbg_ptr, ptr0, len0);
+        const ret = wasm.browsernetworkclient_joinSwarm(this.__wbg_ptr, ptr0, len0, isLikeNone(options) ? 0 : addToExternrefTable0(options));
         return ret;
     }
     /**
@@ -423,7 +433,10 @@ export class BrowserNetworkClient {
     /**
      * Resolve and validate a public file for random-access range reads.
      * `options` is an object of `BrowserFileReaderOptions`, such as
-     * `{ streaming: true }`; omitted fields take their defaults.
+     * `{ streaming: true }`; omitted fields take their defaults. Its
+     * `signal`, an AbortSignal, cancels the open: an open cancelled before
+     * it joins the file's swarm room joins none. Errors are JavaScript values
+     * so an AbortSignal's reason reaches the caller.
      * @param {any} file
      * @param {Function | null} [on_progress]
      * @param {any | null} [options]
@@ -482,6 +495,25 @@ export class BrowserNetworkClient {
         const len0 = WASM_VECTOR_LEN;
         const ret = wasm.browsernetworkclient_resolvePointer(this.__wbg_ptr, ptr0, len0);
         return ret;
+    }
+    /**
+     * Sets how many records this client sends other readers at once while
+     * downloads of its own run: from 0 to 4 (more is taken as 4), and 1
+     * until set. A client not reading sends 4. Sends already running finish.
+     * @param {number} uploads
+     */
+    setSwarmUploadsWhileReading(uploads) {
+        wasm.browsernetworkclient_setSwarmUploadsWhileReading(this.__wbg_ptr, uploads);
+    }
+    /**
+     * Stop sharing now: leave every swarm room, close every link to another
+     * reader and join no room after, while the connections to the nodes
+     * stay open for the operations still running, such as a paid write
+     * still settling. Reads go on, from the nodes alone. `close` does this
+     * too.
+     */
+    stopSwarm() {
+        wasm.browsernetworkclient_stopSwarm(this.__wbg_ptr);
     }
     /**
      * Store a pointer state already paid for, from the `record` and `proof`
@@ -1664,37 +1696,37 @@ function __wbg_get_imports() {
             return ret;
         },
         __wbindgen_cast_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1251, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1264, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke___wasm_bindgen_75c5b43bb1a48c51___JsValue__core_608f92abc48d28da___result__Result_____wasm_bindgen_75c5b43bb1a48c51___JsError___true_);
             return ret;
         },
         __wbindgen_cast_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 666, ret: NamedExternref("Promise<any>"), inner_ret: Some(NamedExternref("Promise<any>")) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 585, ret: NamedExternref("Promise<any>"), inner_ret: Some(NamedExternref("Promise<any>")) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke___wasm_bindgen_75c5b43bb1a48c51___JsValue__js_sys_2246999dfd1b0ec1___Promise__true_);
             return ret;
         },
         __wbindgen_cast_0000000000000003: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 668, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 587, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke___wasm_bindgen_75c5b43bb1a48c51___JsValue______true_);
             return ret;
         },
         __wbindgen_cast_0000000000000004: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 668, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 587, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke___wasm_bindgen_75c5b43bb1a48c51___JsValue______true__3);
             return ret;
         },
         __wbindgen_cast_0000000000000005: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("MessageEvent")], shim_idx: 668, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("MessageEvent")], shim_idx: 587, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke___wasm_bindgen_75c5b43bb1a48c51___JsValue______true__4);
             return ret;
         },
         __wbindgen_cast_0000000000000006: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 907, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 920, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke_______true_);
             return ret;
         },
         __wbindgen_cast_0000000000000007: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 916, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 929, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke_______true__1_);
             return ret;
         },

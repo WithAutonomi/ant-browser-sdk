@@ -252,6 +252,29 @@ export interface SwarmStats {
   readonly asksMissing: number;
   /** Asks that failed: the link closed, or the record ran out of time. */
   readonly asksFailed: number;
+  /**
+   * Reads of a room's record that found it held already. This and the four
+   * counts after it are of the times a read looked to its peers and asked
+   * none; a read still waiting for its turn at the nodes looks again when a
+   * peer offers its record, and may count again.
+   */
+  readonly readsHeld: number;
+  /** Reads no open link said it holds the record for (or only links lately too slow to ask). */
+  readonly readsNotOffered: number;
+  /** Reads whose record links said they hold, but each had as many reads asking and waiting as it takes. */
+  readonly readsLinksFull: number;
+  /** Reads made while this client was receiving as many records from peers as it takes at once. */
+  readonly readsReceivingFull: number;
+  /** Reads made while the page was hidden. */
+  readonly readsHidden: number;
+  /** Asks of other readers this client answered it does not hold the record for. */
+  readonly refusedMissing: number;
+  /** Asks it answered busy: it was sending the asker's link as many records as one link may have at once. */
+  readonly refusedBusyLink: number;
+  /** Asks it answered busy: it was sending as many records as it does while fetches of its own run. */
+  readonly refusedBusyReading: number;
+  /** Asks it answered busy: it was sending as many records as it ever does at once. */
+  readonly refusedBusyUploads: number;
   /** Records this client sent to other readers. */
   readonly recordsServed: number;
   /** Their bytes. */
