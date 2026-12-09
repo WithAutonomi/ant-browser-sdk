@@ -732,7 +732,11 @@ address took a median 11.6 s, of which 4 to 5 s was that fetch, against 4.9 s
 from the embedded DataMap. A `public` entry carries only the address and reads
 exactly like one. A manifest may also carry
 `torrent`, the BitTorrent info hashes of the same files as hex, which the SDK
-surfaces but does not act on. `manifestEntrySource(entry)` returns what the
+surfaces but does not act on, and `website`, set when the creator marked the
+manifest as a static website (ant-client ADR-0009): `website.index` names the
+entry shown at the site's root. Such a manifest is meant to be uploaded as a
+public file, so that its address opens as the site; serving one is left to the
+application, such as the Autonomi browser extension. `manifestEntrySource(entry)` returns what the
 client reads for an entry, `manifestFileName(entry)` its last path component, and
 `isManifestEntry(value)` tells entries apart from other sources. A file link
 (`ant://<address>`) carries nothing but the address; any query string on it
@@ -762,7 +766,9 @@ timings above were measured with a draft build.
 `createManifest()` builds canonical `.ant` bytes and an `ant://manifest/...`
 link offline through Rust. It accepts existing upload results; it does not
 upload another file or publish the manifest. The core validates portable paths,
-rejects collisions, derives embedded addresses and sorts entries canonically.
+rejects collisions, derives embedded addresses and sorts entries canonically. Pass
+`website: { index: "index.html" }` to mark the manifest as a static website; the
+index must be one of the entries.
 
 ```ts
 import { createManifest, createFileLink } from "@withautonomi/ant-browser-sdk";

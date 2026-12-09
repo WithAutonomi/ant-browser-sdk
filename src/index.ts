@@ -26,6 +26,7 @@ export {
   type ManifestLink,
   type ManifestOptions,
   type TorrentReference,
+  type Website,
 } from "./manifest.js";
 export { createPaymentSubmission } from "./payment.js";
 export { initializeWasm } from "./internal/runtime.js";

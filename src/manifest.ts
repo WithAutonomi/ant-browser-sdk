@@ -36,12 +36,23 @@ export interface TorrentReference {
   readonly infoHashV2?: string;
 }
 
+/**
+ * What makes a manifest a static website (ant-client ADR-0009). A browser that
+ * opens the manifest's address serves `index` at the site's root.
+ */
+export interface Website {
+  /** Name of the entry served at the site's root, such as `index.html`. Always an entry of the same manifest. */
+  readonly index: string;
+}
+
 /** A decoded manifest: a named set of files and how to fetch each one. */
 export interface Manifest {
   /** Suggested root directory name. */
   readonly name?: string;
   /** Torrent identity of the same files. Informational; the SDK does nothing with it yet. */
   readonly torrent?: TorrentReference;
+  /** Set when the manifest is a static website. */
+  readonly website?: Website;
   readonly entries: readonly ManifestEntry[];
 }
 
@@ -59,7 +70,8 @@ interface CoreManifestEntry {
   name: string; path?: string | null; size?: number | null; knownSize?: number | null; sha256?: string | null; kind: "embedded" | "public"; address: string; dataMap?: Uint8Array;
 }
 interface CoreTorrent { infoHashV1?: string | null; infoHashV2?: string | null }
-interface CoreManifest { name?: string | null; torrent?: CoreTorrent | null; entries: CoreManifestEntry[] }
+interface CoreWebsite { index: string }
+interface CoreManifest { name?: string | null; torrent?: CoreTorrent | null; website?: CoreWebsite | null; entries: CoreManifestEntry[] }
 type CoreLink = { kind: "file"; address: string } | { kind: "manifest"; manifest: CoreManifest };
 
 /**
@@ -156,6 +168,7 @@ function manifestFromCore(raw: CoreManifest): Manifest {
   return Object.freeze({
     ...(raw.name ? { name: raw.name } : {}),
     ...(torrent ? { torrent } : {}),
+    ...(raw.website ? { website: Object.freeze({ index: raw.website.index }) } : {}),
     entries: Object.freeze(raw.entries.map((entry) => Object.freeze({
       name: entry.name,
       ...(entry.path ? { path: entry.path } : {}),
@@ -174,6 +187,8 @@ function manifestFromCore(raw: CoreManifest): Manifest {
 export interface ManifestInput {
   readonly name?: string;
   readonly torrent?: TorrentReference;
+  /** Make the manifest a static website; `index` must name one of the entries. */
+  readonly website?: Website;
   readonly entries: readonly ManifestEntryInput[];
 }
 /** `sha256` is the hex SHA-256 of the plaintext, recorded as the creator's claim; the SDK computes none. */

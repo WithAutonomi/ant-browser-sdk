@@ -26,6 +26,8 @@ const TORRENT_MANIFEST_B64 = "wUFOVAGDpG5hbWWjdG9yp3RvcnJlbnSCrGluZm9faGFzaF92Mc
 // Golden v1 bytes pinned by ant-client's manifest format test (9a2b635).
 const GOLDEN_V1_HEX = "c1414e540182a46e616d65a172a7656e74726965739281a6736f7572636581a8456d62656464656481a8646174615f6d617081a66368756e6b73c444222222222222222222222222222222222222222222222222222222222222222233333333333333333333333333333333333333333333333333333333333333330000010283a470617468a161a473697a6505a6736f7572636581a65075626c696381a761646472657373c4201111111111111111111111111111111111111111111111111111111111111111";
 // Golden v1 bytes with a creator's sha256, pinned by ant-client's manifest format test (2eace73).
+// Golden v1 bytes of a static website served from entry `a`, pinned by ant-client's manifest format test.
+const GOLDEN_V1_WEBSITE_HEX = "c1414e540182a77765627369746581a5696e646578a161a7656e74726965739182a470617468a161a6736f7572636581a65075626c696381a761646472657373c4201111111111111111111111111111111111111111111111111111111111111111";
 const GOLDEN_V1_SHA256_HEX = "c1414e540181a7656e74726965739184a470617468a161a473697a6505a6736861323536c420ababababababababababababababababababababababababababababababababa6736f7572636581a65075626c696381a761646472657373c4201111111111111111111111111111111111111111111111111111111111111111";
 
 async function wasm() {
@@ -58,6 +60,22 @@ describe("manifests", () => {
     expect(Object.isFrozen(manifest.torrent)).toBe(true);
     const plain = await parseManifestLink(LINK);
     expect(plain.kind === "manifest" && plain.manifest.torrent).toBeUndefined();
+  });
+
+  it("carries a website and creates one only around an entry it lists", async () => {
+    await wasm();
+    const golden = await decodeManifest(Uint8Array.from(Buffer.from(GOLDEN_V1_WEBSITE_HEX, "hex")));
+    expect(golden.website).toEqual({ index: "a" });
+    expect(Object.isFrozen(golden.website)).toBe(true);
+    const plain = await parseManifestLink(LINK);
+    expect(plain.kind === "manifest" && plain.manifest.website).toBeUndefined();
+
+    const entries = [{ kind: "public" as const, path: "a", address: "11".repeat(32) }];
+    const created = await createManifest({ website: { index: "a" }, entries });
+    expect(Buffer.from(created.bytes).toString("hex")).toBe(GOLDEN_V1_WEBSITE_HEX);
+    expect(created.manifest.website).toEqual({ index: "a" });
+    await expect(createManifest({ website: { index: "b" }, entries })).rejects.toMatchObject({ code: "INVALID_SOURCE" });
+    await expect(createManifest({ website: { index: "a", spa: true } as never, entries })).rejects.toMatchObject({ code: "INVALID_SOURCE" });
   });
 
   it("parses file links and bare addresses, and rejects decorated file links", async () => {
