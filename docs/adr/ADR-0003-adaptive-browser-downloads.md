@@ -181,3 +181,24 @@ responses `nosniff` and sandboxed, since their type comes from the file's
 metadata. No core or wire change. Evidence is in the
 [2026-10-22 audit](../audits/2026-10-22-media-first-frame.md) and the
 [2026-10-26 comparison with try.autonomi.com](../audits/2026-10-26-sdk-vs-try-streaming.md).
+
+## 2026-12-15 playback reads
+
+Allow a player to opt into a short block at the next plaintext boundary.
+The validated DataMap index supplies the length. The worker advertises
+`allowShortBlock` and advances by the returned count, rejecting empty and
+oversized replies. Older workers and callers of `read()` keep exact ranges.
+This lets the player use the bytes already available when the next chunk
+is slow. It can cost one additional worker round trip per boundary.
+
+Retain the header and tail probes. After an interior jump, stop extending
+the old window and overlap the next chunk with the requested one. Only
+sequential reads open the normal window. This may spend one speculative
+fetch on a seek the user immediately abandons. The existing caps on
+speculation, cached bytes and connections remain in effect.
+
+The core prioritises plausible holders among authenticated discovery
+candidates for awaited media and scales concurrent preconnects with its GET
+budget. Discovery and verification still run to completion. The choice
+avoids a second scheduling policy in JavaScript. Evaluate startup, post-seek
+interruptions and ordinary downloads separately before release.

@@ -110,7 +110,7 @@ it("ships provenance matching the bundled production WASM", async () => {
   const bytes = await readFile(new URL("../src/wasm/ant_core_bg.wasm", import.meta.url));
   expect(metadata.wasmSha256).toBe(createHash("sha256").update(bytes).digest("hex"));
   expect(metadata.revision).toMatch(/^[0-9a-f]{40}$/);
-  expect(metadata.features).toEqual(["browser-wasm"]);
+  expect(metadata.features).toEqual(["browser-wasm", "browser-staged-records"]);
   expect(metadata.defaultFeatures).toBe(false);
 });
 

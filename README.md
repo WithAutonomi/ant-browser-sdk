@@ -956,29 +956,36 @@ video.src = source.url;
 source.close();
 ```
 
-For audio and video content types, and common media extensions, creating the
-source also reads the first `SDK_LIMITS.mediaPrimeHeadBytes` (1 MiB) and the
-last `SDK_LIMITS.mediaPrimeTailBytes` (64 KiB) at once, in the background, as
-soon as its reader is open and while the service worker is still installing. A
-player reads the header, then seeks to the index MP4 files keep at the end,
-and only then plays; with both already in the reader's cache, playback starts
-as soon as the element is attached instead of after two sequential network
-reads. Pass `primePlayback: false` to skip this, or `true` to force it for a
-file the SDK does not recognise as media. Priming failures surface through
-the player, not through `createMediaSource()`.
+For audio and video content types and common media extensions, the SDK
+starts two background reads as soon as the reader opens, while the service
+worker installs. One starts at the header (up to 1 MiB) and the other within
+the last 64 KiB, where MP4 files can store their index. The reads do not
+overlap. A short tail block triggers a probe of the last byte. Pass
+`primePlayback: false` to skip this or `true` to force it for an unrecognised
+file. The player reports read failures when it needs the affected bytes.
 
-The service worker translates HTTP byte-range requests into messages to the
-page-owned authenticated reader; it does not connect to Autonomi nodes itself.
-The page and client must therefore remain open while the media URL is in use.
-Multiple clients can serve independent media sources on the same page.
+The service worker asks the page's authenticated reader for HTTP byte ranges.
+Keep the page and client open for the life of the media URL. Multiple clients
+can serve independent media sources on the same page. Deploy the updated
+worker with the SDK to enable shorter blocks. Older workers still get exact reads.
 
-A media source's reader is an ordinary random-access reader, like one from
-`openFile()`: it reads ahead once a read continues a previous one, so playback
-fetches the following records while it plays, but the first block a player
-waits for has the connections to itself. The core's streaming mode, which
-fetches up to four records of the next 32 MiB and the file's last record as soon
-as playback starts, delayed the first frame on the live network, so media
-sources no longer use it; priming reads the head and the tail instead. See
+Custom players can call `reader.readMediaBlock(start, limit, { signal })`.
+This returns at most `limit` bytes and can stop at the current plaintext
+chunk boundary. Advance by the returned length. A zero limit or the end of
+the file returns an empty array. Use `reader.read()` for exact ranges.
+
+```ts
+let offset = 0;
+while (offset < reader.size) {
+  const block = await reader.readMediaBlock(offset, 1024 * 1024, { signal });
+  if (!block.length) throw new Error("Unexpected end of media");
+  await sink.write(block);
+  offset += block.length;
+}
+```
+
+A seek can fetch the next chunk alongside the current one. Sequential playback
+uses the existing read-ahead window and cache limits. See
 [ADR-0003](docs/adr/ADR-0003-adaptive-browser-downloads.md).
 
 While a media source is open, the page messages the service worker every 10
@@ -1250,7 +1257,9 @@ file, and reads either a public address or a loaded `.datamap` file.
 ## Maintainer workflow
 
 The checked-in WASM artifact keeps npm installs independent of a Rust toolchain.
-It is the `ant-core` crate built with `--no-default-features --features browser-wasm`.
+It is the `ant-core` crate built with
+`--no-default-features --features browser-wasm,browser-staged-records`.
+The SDK uses staged encrypted records for batch uploads.
 To rebuild it from the latest `ant-client` main:
 
 ```bash

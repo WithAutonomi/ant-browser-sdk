@@ -185,3 +185,34 @@ describe("PublicFileReader", () => {
     await vi.waitFor(() => expect(raw.free).toHaveBeenCalledOnce());
   });
 });
+
+describe("media pulls", () => {
+  function fixture() {
+    const raw = {
+      name: "video.mp4", size: 12, contentType: "video/mp4",
+      readRange: vi.fn(async (_start: number, length: number) => new Uint8Array(length)),
+      readMediaBlock: vi.fn(async () => new Uint8Array([5, 6])),
+      pipeTo: vi.fn(), close: vi.fn(), free: vi.fn(),
+    };
+    return { raw, reader: createPublicFileReader(raw, "") };
+  }
+
+  it("allows media to stop at a record boundary and leaves exact ranges alone", async () => {
+    const { raw, reader } = fixture();
+    expect(await reader.readMediaBlock(5, 6)).toEqual(new Uint8Array([5, 6]));
+    expect(raw.readMediaBlock).toHaveBeenCalledWith(5, 6);
+    expect(await reader.read(5, 6)).toHaveLength(6);
+    expect(raw.readRange).toHaveBeenCalledWith(5, 6);
+    reader.close();
+    await expect(reader.readMediaBlock(0, 1)).rejects.toMatchObject({ code: "CLIENT_CLOSED" });
+  });
+
+  it("checks media bounds and cancellation before entering the core", async () => {
+    const { raw, reader } = fixture();
+    await expect(reader.readMediaBlock(-1, 4)).rejects.toMatchObject({ code: "OPEN_FILE_FAILED" });
+    await expect(reader.readMediaBlock(1, 4194305)).rejects.toMatchObject({ code: "OPEN_FILE_FAILED" });
+    await expect(reader.readMediaBlock(1, 4, { signal: AbortSignal.abort() })).rejects.toThrow();
+    expect(raw.readMediaBlock).not.toHaveBeenCalled();
+    reader.close();
+  });
+});

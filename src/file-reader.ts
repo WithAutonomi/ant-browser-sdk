@@ -43,6 +43,19 @@ export class PublicFileReader {
     length: number,
     options: ReadOptions = {},
   ): Promise<Uint8Array> {
+    return this.#read(start, length, options, false);
+  }
+
+  /**
+   * Read up to limit bytes for playback. The core can end the block early at
+   * a plaintext record boundary. Advance by the returned byte length. An empty
+   * result means EOF or a zero limit. Ordinary read() keeps exact ranges.
+   */
+  async readMediaBlock(start: number, limit: number, options: ReadOptions = {}): Promise<Uint8Array> {
+    return this.#read(start, limit, options, true);
+  }
+
+  async #read(start: number, length: number, options: ReadOptions, media: boolean): Promise<Uint8Array> {
     this.#assertOpen();
     throwIfAborted(options.signal);
     if (!Number.isSafeInteger(start) || start < 0) {
@@ -55,7 +68,9 @@ export class PublicFileReader {
       );
     }
     try {
-      return await abortable(this.#call(() => this.#raw.readRange(start, length)), options.signal);
+      return await abortable(this.#call(() => media && this.#raw.readMediaBlock
+        ? this.#raw.readMediaBlock(start, length)
+        : this.#raw.readRange(start, length)), options.signal);
     } catch (error) {
       if (isAbort(error, options.signal)) throw error;
       throw wrapError("OPEN_FILE_FAILED", "Could not read the public file range", error);

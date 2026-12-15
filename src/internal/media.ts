@@ -38,8 +38,15 @@ export function isPlayableMedia(file: Pick<PublicFileReader, "name" | "contentTy
 export async function primePlayback(reader: PublicFileReader): Promise<void> {
   const head = Math.min(reader.size, SDK_LIMITS.mediaPrimeHeadBytes);
   const tailStart = Math.max(head, reader.size - SDK_LIMITS.mediaPrimeTailBytes);
-  const reads = [reader.read(0, head)];
-  if (tailStart < reader.size) reads.push(reader.read(tailStart, reader.size - tailStart));
+  const reads = [reader.readMediaBlock(0, head)];
+  if (tailStart < reader.size) {
+    // A very short final record can put the index on both sides of a
+    // boundary. Always reach the last record without walking tiny chunks.
+    reads.push(reader.readMediaBlock(tailStart, reader.size - tailStart).then((bytes) =>
+      tailStart + bytes.byteLength < reader.size && bytes.byteLength > 0
+        ? reader.readMediaBlock(reader.size - 1, 1)
+        : bytes));
+  }
   await Promise.allSettled(reads);
 }
 
@@ -136,6 +143,7 @@ export class MediaBridge {
       sessionId?: string;
       start?: number;
       length?: number;
+      allowShortBlock?: boolean;
     };
     if (data?.type !== "autonomi-file-range") return;
     // Every bridge on this page receives this event. Only the owner may reply
@@ -158,7 +166,10 @@ export class MediaBridge {
       }
       const session = this.#sessions.get(data.sessionId);
       if (!session) return;
-      const bytes = await session.reader.read(start, length);
+      // An older worker expects an exact response for every request.
+      const bytes = data.allowShortBlock === true
+        ? await session.reader.readMediaBlock(start, length)
+        : await session.reader.read(start, length);
       const owned =
         bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
           ? bytes

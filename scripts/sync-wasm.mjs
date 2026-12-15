@@ -8,6 +8,10 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repository = "https://github.com/WithAutonomi/ant-client";
 
+// The SDK stages encrypted records for batch uploads. The core gates the
+// existing uploadRecords export separately from browser reads.
+const features = ["browser-wasm", "browser-staged-records"];
+
 // ANT_CLIENT_DIR builds a local checkout as-is, for developing the Rust boundary.
 // Otherwise a clean checkout of ANT_CLIENT_REF (default: main) is fetched from GitHub,
 // which is what releases ship.
@@ -80,7 +84,7 @@ try {
       "ant-core",
       "--no-default-features",
       "--features",
-      "browser-wasm",
+      features.join(","),
       "--target",
       "wasm32-unknown-unknown",
       "--config",
@@ -115,7 +119,7 @@ try {
       crate,
       "--no-default-features",
       "--features",
-      "browser-wasm",
+      features.join(","),
       ...(cleanCheckout ? ["--locked"] : []),
     ],
     {
@@ -138,7 +142,7 @@ try {
     revision,
     dirty: status.length > 0,
     target: "wasm32-unknown-unknown",
-    features: ["browser-wasm"],
+    features,
     defaultFeatures: false,
     cargoLockSha256: sha256(await readFile(resolve(antClient, "Cargo.lock"))),
     wasmSha256: sha256(await readFile(join(staging, "ant_core_bg.wasm"))),

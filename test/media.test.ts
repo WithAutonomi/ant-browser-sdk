@@ -70,6 +70,34 @@ describe("MediaBridge service-worker registration", () => {
 
     expect(container.register).toHaveBeenCalledWith(defaultWorkerUrl, { scope: "/" });
   });
+  it("only sends short blocks to workers that opt in", async () => {
+    const worker = serviceWorker(defaultWorkerUrl);
+    const ready = registration(rootScopeUrl, worker);
+    const container = serviceWorkerContainer({ registrations: [ready], ready, controller: worker });
+    stubBrowser(container);
+    const reader = fileReader();
+    const exact = vi.spyOn(reader, "read").mockResolvedValue(new Uint8Array(8));
+    const media = vi.spyOn(reader, "readMediaBlock").mockResolvedValue(new Uint8Array(3));
+    const bridge = new MediaBridge();
+    try {
+      const source = await bridge.attach(reader, {});
+      const sessionId = new URL(source.url).pathname.split("/")[2];
+      const listener = vi.mocked(container.addEventListener).mock.calls.find(([type]) => type === "message")![1];
+      for (const flags of [{}, { allowShortBlock: true }]) {
+        const postMessage = vi.fn();
+        await (listener as (event: unknown) => Promise<void>)({
+          data: { type: "autonomi-file-range", sessionId, start: 5, length: 8, ...flags },
+          ports: [{ postMessage }],
+        });
+        expect(postMessage.mock.calls[0]![0].bytes.byteLength).toBe("allowShortBlock" in flags ? 3 : 8);
+      }
+      expect(exact).toHaveBeenCalledOnce();
+      expect(media).toHaveBeenCalledOnce();
+    } finally {
+      bridge.close();
+    }
+  });
+
   it("routes each range only to its owning bridge when clients share a page", async () => {
     const worker = serviceWorker(defaultWorkerUrl);
     const sdkRegistration = registration(rootScopeUrl, worker);
@@ -217,6 +245,19 @@ describe("playback priming", () => {
       [0, SDK_LIMITS.mediaPrimeHeadBytes],
       [size - SDK_LIMITS.mediaPrimeTailBytes, SDK_LIMITS.mediaPrimeTailBytes],
     ]);
+  });
+
+  it("probes the last record if the MP4 index crosses a boundary", async () => {
+    const size = 10_000_000;
+    const { reader, readRange } = readerOf(size);
+    const media = vi.spyOn(reader, "readMediaBlock").mockResolvedValue(new Uint8Array(1));
+    await primePlayback(reader);
+    expect(media.mock.calls).toEqual([
+      [0, SDK_LIMITS.mediaPrimeHeadBytes],
+      [size - SDK_LIMITS.mediaPrimeTailBytes, SDK_LIMITS.mediaPrimeTailBytes],
+      [size - 1, 1],
+    ]);
+    expect(readRange).not.toHaveBeenCalled();
   });
 
   it("reads a small file once and never overlaps head and tail", async () => {

@@ -88,9 +88,9 @@ async function handleStreamRequest(event, url) {
           offset,
           length,
         );
-        if (bytes.byteLength !== length) {
+        if (bytes.byteLength === 0 || bytes.byteLength > length) {
           throw new Error(
-            `range reader returned ${bytes.byteLength} bytes, expected ${length}`,
+            `range reader returned ${bytes.byteLength} bytes, expected 1 to ${length}`,
           );
         }
         controller.enqueue(bytes);
@@ -160,7 +160,7 @@ async function requestRangeFromPage(clientId, sessionId, start, length) {
     channel.port1.start();
     try {
       client.postMessage(
-        { type: "autonomi-file-range", sessionId, start, length },
+        { type: "autonomi-file-range", sessionId, start, length, allowShortBlock: true },
         [channel.port2],
       );
     } catch (error) {
