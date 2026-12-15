@@ -226,3 +226,20 @@ holders and adapts the delay for a second GET. Racing can increase duplicate
 traffic. The policy is scoped to playback. Expanding WebRTC connection
 limits is an independent per-client option, disabled by default. It affects
 only the browser transport. The SDK opens no connections to future holders.
+
+### Cancelling superseded media requests
+
+The service worker asks the owning page for one block at a time. Each
+request already transfers a private message port. A worker that advertises
+cancellation sends a cancel message on that port if the response stream is
+cancelled, the request aborts or its deadline expires. The bridge withdraws
+that waiter through the reader's abort signal and closes the port. A second
+request for the same bytes has its own port and can still complete. A worker
+or page without this capability continues to use the original reply path.
+
+This avoids a page-wide request registry and prevents a late cancellation
+from affecting a subsequent seek to the same offset. A browser can discard
+a stream without notifying the worker. The block deadline still applies,
+and any traffic the transport has already dispatched may finish. The core
+keeps active readers, prioritises the tail probe over a wider startup window
+and retires unclaimed speculative reads on an interior seek.

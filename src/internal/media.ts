@@ -170,6 +170,7 @@ export class MediaBridge {
       start?: number;
       length?: number;
       allowShortBlock?: boolean;
+      cancellable?: boolean;
     };
     if (data?.type !== "autonomi-file-range") return;
     // Every bridge on this page receives this event. Only the owner may reply
@@ -177,6 +178,12 @@ export class MediaBridge {
     if (typeof data.sessionId !== "string" || !this.#sessions.has(data.sessionId)) return;
     const port = event.ports[0];
     if (!port) return;
+    const controller = data.cancellable === true ? new AbortController() : undefined;
+    if (controller) {
+      port.onmessage = (reply) => {
+        if (reply.data?.type === "cancel") controller.abort();
+      };
+    }
     try {
       const { start, length } = data;
       if (
@@ -193,16 +200,23 @@ export class MediaBridge {
       const session = this.#sessions.get(data.sessionId);
       if (!session) return;
       // An older worker expects an exact response for every request.
+      const options = controller ? { signal: controller.signal } : {};
       const bytes = data.allowShortBlock === true
-        ? await session.reader.readMediaBlock(start, length)
-        : await session.reader.read(start, length);
+        ? await session.reader.readMediaBlock(start, length, options)
+        : await session.reader.read(start, length, options);
+      if (controller?.signal.aborted) return;
       const owned =
         bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
           ? bytes
           : bytes.slice();
       port.postMessage({ ok: true, bytes: owned.buffer }, [owned.buffer]);
     } catch (error) {
-      port.postMessage({ ok: false, error: errorMessage(error) });
+      if (!controller?.signal.aborted) port.postMessage({ ok: false, error: errorMessage(error) });
+    } finally {
+      if (controller) {
+        port.onmessage = null;
+        port.close();
+      }
     }
   };
 

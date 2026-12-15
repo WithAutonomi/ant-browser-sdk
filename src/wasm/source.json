@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/WithAutonomi/ant-client",
-  "revision": "e07b768fd05e68cb5774c51d144eba0ec47ec155",
+  "revision": "0e4ed6c7118e7a9071ab56bf747e0287dcb8800a",
   "dirty": false,
   "target": "wasm32-unknown-unknown",
   "features": [
@@ -9,7 +9,7 @@
   ],
   "defaultFeatures": false,
   "cargoLockSha256": "730cce66fd2adfdbcdd89811ed8dc6bb9a88c6c0512dbb1523b72e4b37d00342",
-  "wasmSha256": "6d9f96c957b96dce9538a5ea7dfbbc527c03a0752c97a1bc4552e3f9bc5681c5",
+  "wasmSha256": "cd9820ec2727496d5d63483b86153694c9e752af3dd0f750e8fd296f9d191b7f",
   "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)",
   "wasmPack": "wasm-pack 0.15.0",
   "noticesSha256": "f9a3016dc79688327e4a138593f63c1105ad1b9c240eb5ae6c7546bf2b0f723d",

@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { createContext, runInContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPublicFileReader, type PublicFileReader } from "../src/file-reader.js";
 import { isPlayableMedia, MediaBridge, primePlayback } from "../src/internal/media.js";
@@ -96,6 +98,55 @@ describe("MediaBridge service-worker registration", () => {
     } finally {
       bridge.close();
     }
+  });
+
+  it.each(["body", "request", "timeout"])("cancels just one range on %s cancellation", async (mode) => {
+    const worker = serviceWorker(defaultWorkerUrl);
+    const ready = registration(rootScopeUrl, worker);
+    const container = serviceWorkerContainer({ registrations: [ready], ready, controller: worker });
+    stubBrowser(container);
+    const reader = fileReader();
+    const bridge = new MediaBridge();
+    let finish!: () => void;
+    const signals: AbortSignal[] = [];
+    vi.spyOn(reader, "readMediaBlock").mockImplementation((_start, length, options) =>
+      new Promise<Uint8Array>((resolve, reject) => {
+        const signal = options!.signal!;
+        signals.push(signal);
+        signal.addEventListener("abort", () => reject(signal.reason));
+        finish = () => resolve(new Uint8Array(length));
+      }));
+    try {
+      const source = await bridge.attach(reader, {});
+      const listener = vi.mocked(container.addEventListener).mock.calls.find(([type]) => type === "message")![1];
+      const page = { postMessage: (data: unknown, ports: MessagePort[]) =>
+        (listener as (event: unknown) => Promise<void>)({ data, ports }) };
+      const deadlines: Array<() => void> = [];
+      const context = createContext({
+        URL, Response, Headers, ReadableStream, MessageChannel, AbortController,
+        setTimeout: (callback: () => void) => deadlines.push(callback), clearTimeout: () => {},
+        self: { addEventListener: () => {}, clients: { get: async () => page } },
+      });
+      runInContext(await readFile(new URL("../public/autonomi-stream-sw.js", import.meta.url), "utf8"), context);
+      const handle = runInContext("handleStreamRequest", context);
+      const controller = new AbortController();
+      const request = new Request(source.url, { signal: controller.signal });
+      const first: Response = await handle({ clientId: "tab", request }, new URL(source.url));
+      await vi.waitFor(() => expect(signals).toHaveLength(1));
+      const second: Response = await handle({ clientId: "tab", request: new Request(source.url) }, new URL(source.url));
+      await vi.waitFor(() => expect(signals).toHaveLength(2));
+      if (mode === "body") {
+        await first.body!.cancel();
+      } else {
+        if (mode === "request") controller.abort();
+        else deadlines[0]!();
+        await expect(first.arrayBuffer()).rejects.toThrow(mode === "request" ? /abort/i : /timed out/);
+      }
+      await vi.waitFor(() => expect(signals[0]!.aborted).toBe(true));
+      expect(signals[1]!.aborted).toBe(false);
+      finish();
+      expect((await second.arrayBuffer()).byteLength).toBe(reader.size);
+    } finally { bridge.close(); }
   });
 
   it("routes each range only to its owning bridge when clients share a page", async () => {
