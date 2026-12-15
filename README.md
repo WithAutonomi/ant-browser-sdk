@@ -960,7 +960,11 @@ For audio and video content types and common media extensions, the SDK
 starts two background reads as soon as the reader opens, while the service
 worker installs. One starts at the header (up to 1 MiB) and the other within
 the last 64 KiB, where MP4 files can store their index. The reads do not
-overlap. A short tail block triggers a probe of the last byte. Pass
+overlap. A short tail block triggers a probe of the last byte. For MP4,
+the SDK checks up to 64 top-level box headers in the first block. If the
+media data ends before the tail probe, a one-byte read there can reach a
+large trailing index earlier. This hint never changes the bytes a player
+receives. Pass
 `primePlayback: false` to skip this or `true` to force it for an unrecognised
 file. The player reports read failures when it needs the affected bytes.
 
@@ -969,7 +973,9 @@ Keep the page and client open for the life of the media URL. Multiple clients
 can serve independent media sources on the same page. Deploy the updated
 worker with the SDK to enable shorter blocks. Older workers still get exact reads.
 
-Custom players can call `reader.readMediaBlock(start, limit, { signal })`.
+Custom players can call `reader.primePlayback({ signal })` once after opening
+a reader. This best-effort operation ignores network errors and rejects on
+cancellation. Start playback with `reader.readMediaBlock(start, limit, { signal })`.
 This returns at most `limit` bytes and can stop at the current plaintext
 chunk boundary. Advance by the returned length. A zero limit or the end of
 the file returns an empty array. Use `reader.read()` for exact ranges.
@@ -983,6 +989,21 @@ while (offset < reader.size) {
   offset += block.length;
 }
 ```
+
+Simultaneous identical pulls share an outstanding operation and receive
+separate transferable buffers. Exact and media pulls are independent.
+Aborting the last waiter, cancelling a stream or closing a reader signals
+the underlying WASM work. The SDK keeps no completed ranges.
+
+The default WebRTC pool allows 64 associations and up to 16 concurrent
+discovery dials during playback. To test a dedicated client on a connection
+with spare capacity, use
+`AutonomiClient.connect({ playbackConnections: "expanded" })`. This raises
+the ceilings to 128 and 32. More connections may increase contention. The
+setting applies only to that client. Streaming reads can race a second
+eligible holder sooner after two successful large network reads. This can
+reduce stalls at the cost of extra traffic. Ordinary reads retain the
+standard race delay.
 
 A seek can fetch the next chunk alongside the current one. Sequential playback
 uses the existing read-ahead window and cache limits. See

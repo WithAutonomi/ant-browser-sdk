@@ -63,12 +63,12 @@ export class BrowserFileReader {
      * Return up to the requested number of bytes, stopping at the first
      * record boundary. The caller advances by the returned length.
      */
-    readMediaBlock(start: number, length: number): Promise<Uint8Array>;
+    readMediaBlock(start: number, length: number, signal?: AbortSignal | null): Promise<Uint8Array>;
     /**
      * Read up to 4 MiB. Positions above 4 GiB are supported without truncation.
      * Fractions, negatives, and integers not exactly representable in JS fail.
      */
-    readRange(start: number, length: number): Promise<Uint8Array>;
+    readRange(start: number, length: number, signal?: AbortSignal | null): Promise<Uint8Array>;
     readonly contentType: string;
     readonly name: string;
     /**
@@ -180,7 +180,7 @@ export class BrowserNetworkClient {
     /**
      * Construct a reusable client around stable WebRTC Direct seed addresses.
      */
-    constructor(endpoints: any);
+    constructor(endpoints: any, expanded_connections?: boolean | null);
     /**
      * Resolve a private file from its DataMap for random-access range reads.
      * `options` is as for `openPublicFile`.
@@ -395,6 +395,36 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly __wbg_browserfilereader_free: (a: number, b: number) => void;
+    readonly browserfilereader_close: (a: number) => void;
+    readonly browserfilereader_contentType: (a: number) => [number, number];
+    readonly browserfilereader_name: (a: number) => [number, number];
+    readonly browserfilereader_pipeTo: (a: number, b: any, c: number) => any;
+    readonly browserfilereader_readMediaBlock: (a: number, b: number, c: number, d: number) => any;
+    readonly browserfilereader_readRange: (a: number, b: number, c: number, d: number) => any;
+    readonly browserfilereader_size: (a: number) => number;
+    readonly __wbg_browsernetworkclient_free: (a: number, b: number) => void;
+    readonly browsernetworkclient_close: (a: number) => void;
+    readonly browsernetworkclient_connect: (a: number, b: number) => any;
+    readonly browsernetworkclient_createPointer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any, i: any, j: number) => any;
+    readonly browsernetworkclient_downloadPrivateFile: (a: number, b: any, c: number, d: number, e: number) => any;
+    readonly browsernetworkclient_downloadPublicFile: (a: number, b: any, c: number, d: number, e: number) => any;
+    readonly browsernetworkclient_findClosest: (a: number, b: number, c: number, d: number) => any;
+    readonly browsernetworkclient_getPointer: (a: number, b: number, c: number) => any;
+    readonly browsernetworkclient_new: (a: any, b: number) => [number, number, number];
+    readonly browsernetworkclient_openPrivateFile: (a: number, b: any, c: number, d: number) => any;
+    readonly browsernetworkclient_openPublicFile: (a: number, b: any, c: number, d: number) => any;
+    readonly browsernetworkclient_pointerFinality: (a: number, b: number, c: number) => any;
+    readonly browsernetworkclient_resolvePointer: (a: number, b: number, c: number) => any;
+    readonly browsernetworkclient_storePaidPointer: (a: number, b: number, c: number, d: number, e: number, f: any) => any;
+    readonly browsernetworkclient_transferPointer: (a: number, b: number, c: number, d: number, e: number, f: any, g: any, h: number) => any;
+    readonly browsernetworkclient_updatePointer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any, i: any, j: number) => any;
+    readonly browsernetworkclient_uploadPublicFile: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any, i: any, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => any;
+    readonly browsernetworkclient_uploadRecords: (a: number, b: any, c: any, d: any, e: any, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => any;
+    readonly browsernetworkclient_uploadStagedPublicFile: (a: number, b: any, c: any, d: any, e: any, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => any;
+    readonly pointerAddress: (a: number, b: number) => [number, number, number, number];
+    readonly recoverPointerPayment: (a: number, b: number, c: any) => [number, number, number];
+    readonly browsernetworkclient_reconcileFailedUploadPayment: (a: number, b: number, c: number, d: any, e: any) => any;
     readonly __wbg_browserfileencryptor_free: (a: number, b: number) => void;
     readonly __wbg_browseriterativelookup_free: (a: number, b: number) => void;
     readonly browserfileencryptor_finish: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
@@ -405,7 +435,6 @@ export interface InitOutput {
     readonly browseriterativelookup_queriedPeers: (a: number) => [number, number, number];
     readonly browseriterativelookup_results: (a: number) => [number, number, number];
     readonly browseriterativelookup_run: (a: number, b: any) => any;
-    readonly browsernetworkclient_reconcileFailedUploadPayment: (a: number, b: number, c: number, d: any, e: any) => any;
     readonly contentAddress: (a: number, b: number) => [number, number];
     readonly createFileLink: (a: number, b: number) => [number, number, number, number];
     readonly createManifest: (a: any) => [number, number, number];
@@ -425,35 +454,6 @@ export interface InitOutput {
     readonly verifyRecord: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly verifyStorageQuote: (a: any, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly webRtcDirectV2ServerCredential: (a: number, b: number) => [number, number, number, number];
-    readonly __wbg_browsernetworkclient_free: (a: number, b: number) => void;
-    readonly browsernetworkclient_close: (a: number) => void;
-    readonly browsernetworkclient_connect: (a: number, b: number) => any;
-    readonly browsernetworkclient_createPointer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any, i: any, j: number) => any;
-    readonly browsernetworkclient_downloadPrivateFile: (a: number, b: any, c: number, d: number, e: number) => any;
-    readonly browsernetworkclient_downloadPublicFile: (a: number, b: any, c: number, d: number, e: number) => any;
-    readonly browsernetworkclient_findClosest: (a: number, b: number, c: number, d: number) => any;
-    readonly browsernetworkclient_getPointer: (a: number, b: number, c: number) => any;
-    readonly browsernetworkclient_new: (a: any) => [number, number, number];
-    readonly browsernetworkclient_openPrivateFile: (a: number, b: any, c: number, d: number) => any;
-    readonly browsernetworkclient_openPublicFile: (a: number, b: any, c: number, d: number) => any;
-    readonly browsernetworkclient_pointerFinality: (a: number, b: number, c: number) => any;
-    readonly browsernetworkclient_resolvePointer: (a: number, b: number, c: number) => any;
-    readonly browsernetworkclient_storePaidPointer: (a: number, b: number, c: number, d: number, e: number, f: any) => any;
-    readonly browsernetworkclient_transferPointer: (a: number, b: number, c: number, d: number, e: number, f: any, g: any, h: number) => any;
-    readonly browsernetworkclient_updatePointer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any, i: any, j: number) => any;
-    readonly browsernetworkclient_uploadPublicFile: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any, i: any, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => any;
-    readonly browsernetworkclient_uploadRecords: (a: number, b: any, c: any, d: any, e: any, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => any;
-    readonly browsernetworkclient_uploadStagedPublicFile: (a: number, b: any, c: any, d: any, e: any, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => any;
-    readonly pointerAddress: (a: number, b: number) => [number, number, number, number];
-    readonly recoverPointerPayment: (a: number, b: number, c: any) => [number, number, number];
-    readonly __wbg_browserfilereader_free: (a: number, b: number) => void;
-    readonly browserfilereader_close: (a: number) => void;
-    readonly browserfilereader_contentType: (a: number) => [number, number];
-    readonly browserfilereader_name: (a: number) => [number, number];
-    readonly browserfilereader_pipeTo: (a: number, b: any, c: number) => any;
-    readonly browserfilereader_readMediaBlock: (a: number, b: number, c: number) => any;
-    readonly browserfilereader_readRange: (a: number, b: number, c: number) => any;
-    readonly browserfilereader_size: (a: number) => number;
     readonly BrotliDecoderCreateInstance: (a: number, b: number, c: number) => number;
     readonly BrotliDecoderDecompress: (a: number, b: number, c: number, d: number) => number;
     readonly BrotliDecoderDecompressPrealloc: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => void;

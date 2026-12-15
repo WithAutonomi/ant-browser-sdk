@@ -78,7 +78,7 @@ describe("PublicFileReader", () => {
     };
     const reader = createPublicFileReader(raw, "ab".repeat(32));
     await reader.read(start, 16);
-    expect(raw.readRange).toHaveBeenCalledWith(start, 16);
+    expect(raw.readRange).toHaveBeenCalledWith(start, 16, expect.any(AbortSignal));
     const writable = new WritableStream<Uint8Array>();
     const progress = vi.fn();
     await expect(reader.pipeTo(writable, { start, end: start + 16, onProgress: progress }))
@@ -200,9 +200,9 @@ describe("media pulls", () => {
   it("allows media to stop at a record boundary and leaves exact ranges alone", async () => {
     const { raw, reader } = fixture();
     expect(await reader.readMediaBlock(5, 6)).toEqual(new Uint8Array([5, 6]));
-    expect(raw.readMediaBlock).toHaveBeenCalledWith(5, 6);
+    expect(raw.readMediaBlock).toHaveBeenCalledWith(5, 6, expect.any(AbortSignal));
     expect(await reader.read(5, 6)).toHaveLength(6);
-    expect(raw.readRange).toHaveBeenCalledWith(5, 6);
+    expect(raw.readRange).toHaveBeenCalledWith(5, 6, expect.any(AbortSignal));
     reader.close();
     await expect(reader.readMediaBlock(0, 1)).rejects.toMatchObject({ code: "CLIENT_CLOSED" });
   });
@@ -214,5 +214,75 @@ describe("media pulls", () => {
     await expect(reader.readMediaBlock(1, 4, { signal: AbortSignal.abort() })).rejects.toThrow();
     expect(raw.readMediaBlock).not.toHaveBeenCalled();
     reader.close();
+  });
+});
+
+describe("in-flight reads", () => {
+  function pendingReader() {
+    const calls: { signal: AbortSignal; finish: (bytes: Uint8Array) => void }[] = [];
+    const read = (_start: number, _length: number, signal?: AbortSignal) =>
+      new Promise<Uint8Array>((finish) => calls.push({ signal: signal!, finish }));
+    const raw = {
+      name: "movie.mp4", size: 12, contentType: "video/mp4",
+      readRange: read, readMediaBlock: read, close: vi.fn(), free: vi.fn(), pipeTo: vi.fn(),
+    };
+    return { reader: createPublicFileReader(raw, ""), calls, raw };
+  }
+
+  it("isolates transferred buffers, exact reads and subsequent calls", async () => {
+    const { reader, calls } = pendingReader();
+    const first = reader.readMediaBlock(0, 4);
+    const second = reader.readMediaBlock(0, 4);
+    const exact = reader.read(0, 4);
+    expect(calls).toHaveLength(2);
+    calls[0]!.finish(Uint8Array.of(7));
+    calls[1]!.finish(new Uint8Array(4));
+    const a = await first;
+    structuredClone(a.buffer, { transfer: [a.buffer] });
+    expect(await second).toEqual(Uint8Array.of(7));
+    expect(await exact).toHaveLength(4);
+    const another = reader.readMediaBlock(0, 4);
+    expect(calls).toHaveLength(3);
+    calls[2]!.finish(Uint8Array.of(8));
+    expect(await another).toEqual(Uint8Array.of(8));
+    reader.close();
+  });
+
+  it("cancels the last waiter only and allows a retry before WASM settles", async () => {
+    const { reader, calls } = pendingReader();
+    const a = new AbortController();
+    const b = new AbortController();
+    const one = reader.read(2, 1, { signal: a.signal });
+    const two = reader.read(2, 1, { signal: b.signal });
+    a.abort("skip");
+    expect(calls[0]!.signal.aborted).toBe(false);
+    b.abort("stop");
+    expect(calls[0]!.signal.reason).toBe("stop");
+    const retry = reader.read(2, 1);
+    calls[0]!.finish(Uint8Array.of(4));
+    await expect(one).rejects.toBe("skip");
+    await expect(two).rejects.toBe("stop");
+    const joined = reader.read(2, 1);
+    expect(calls).toHaveLength(2);
+    calls[1]!.finish(Uint8Array.of(9));
+    expect(await retry).toEqual(await joined);
+    reader.close();
+  });
+
+  it("propagates stream cancellation and close to the active WASM calls", async () => {
+    const { reader, calls, raw } = pendingReader();
+    const stream = reader.stream().getReader();
+    const reading = stream.read();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    await stream.cancel("cancel pull");
+    expect(calls[0]!.signal.reason).toBe("cancel pull");
+    expect((await reading).done).toBe(true);
+    const other = reader.read(1, 2);
+    reader.close();
+    expect(calls[1]!.signal.aborted).toBe(true);
+    expect(raw.free).not.toHaveBeenCalled();
+    for (const call of calls) call.finish(new Uint8Array(2));
+    await other;
+    await vi.waitFor(() => expect(raw.free).toHaveBeenCalledOnce());
   });
 });

@@ -18,8 +18,8 @@ export interface RawFileReader {
   readonly size: number;
   readonly contentType: string;
   readonly name: string;
-  readRange(start: number, length: number): Promise<Uint8Array>;
-  readMediaBlock?(start: number, limit: number): Promise<Uint8Array>;
+  readRange(start: number, length: number, signal?: AbortSignal): Promise<Uint8Array>;
+  readMediaBlock?(start: number, limit: number, signal?: AbortSignal): Promise<Uint8Array>;
   pipeTo(destination: WritableStream<Uint8Array>, options?: PipeOptions): Promise<PipeResult>;
   close(): void;
   free(): void;
@@ -99,7 +99,7 @@ export interface RawNetworkClient {
 
 export interface WasmBindings {
   mainnetNetworkDefaults(): unknown;
-  BrowserNetworkClient: new (endpoints: unknown) => RawNetworkClient;
+  BrowserNetworkClient: new (endpoints: unknown, expandedConnections?: boolean) => RawNetworkClient;
   parseWebRtcDirectMultiaddr(value: unknown): { multiaddr: string };
   decodeMerklePaymentReceipt?(request: unknown, vault: string, logs: unknown): unknown;
   encryptPublicFile(content: Uint8Array): unknown;

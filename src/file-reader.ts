@@ -1,11 +1,19 @@
 import { AutonomiError, wrapError } from "./errors.js";
 import { abortable, abortReason, isAbort, throwIfAborted } from "./internal/abort.js";
+import { primePlayback } from "./internal/media.js";
 import type { RawFileReader } from "./internal/runtime.js";
 import type { PipeOptions, PipeResult, ReadOptions, StreamOptions } from "./types.js";
 import { SDK_LIMITS } from "./limits.js";
 
 /** @internal Only the SDK may wrap a WASM reader. Not exported by the package. */
 export let createPublicFileReader: (raw: RawFileReader, address: string) => PublicFileReader;
+
+interface PendingRead {
+  controller: AbortController;
+  operation: Promise<Uint8Array>;
+  waiters: number;
+  shared: boolean;
+}
 
 /** Bounded random-access reader backed by direct WebRTC record fetches. */
 export class PublicFileReader {
@@ -19,6 +27,7 @@ export class PublicFileReader {
   #closed = false;
   #active = 0;
   #freed = false;
+  #pending = new Map<string, PendingRead>();
   #pipes = new Set<AbortController>();
 
   private constructor(raw: RawFileReader, address: string) {
@@ -55,6 +64,14 @@ export class PublicFileReader {
     return this.#read(start, limit, options, true);
   }
 
+  /** Best-effort header and index reads for a custom player. No bytes are retained by the SDK. */
+  async primePlayback(options: ReadOptions = {}): Promise<void> {
+    this.#assertOpen();
+    throwIfAborted(options.signal);
+    await primePlayback(this, options);
+    throwIfAborted(options.signal);
+  }
+
   async #read(start: number, length: number, options: ReadOptions, media: boolean): Promise<Uint8Array> {
     this.#assertOpen();
     throwIfAborted(options.signal);
@@ -67,10 +84,34 @@ export class PublicFileReader {
         `Range length must be an integer from 0 through ${SDK_LIMITS.maxRangeBytes}`,
       );
     }
+    // Exact reads must never inherit the shorter media response. Only
+    // unsettled calls are shared, so the next read always re-enters the core.
+    const key = `${media ? "media" : "range"}:${start}+${length}`;
+    let pending = this.#pending.get(key);
+    if (!pending) {
+      const controller = new AbortController();
+      const operation = this.#call(() => media && this.#raw.readMediaBlock
+        ? this.#raw.readMediaBlock(start, length, controller.signal)
+        : this.#raw.readRange(start, length, controller.signal))
+        .finally(() => {
+          if (this.#pending.get(key)?.controller === controller) this.#pending.delete(key);
+        });
+      pending = { operation, controller, waiters: 0, shared: false };
+      this.#pending.set(key, pending);
+    } else {
+      pending.shared = true;
+    }
+    const current = pending;
+    current.waiters++;
     try {
-      return await abortable(this.#call(() => media && this.#raw.readMediaBlock
-        ? this.#raw.readMediaBlock(start, length)
-        : this.#raw.readRange(start, length)), options.signal);
+      const bytes = await abortable(current.operation, options.signal, (reason) => {
+        if (--current.waiters === 0) {
+          if (this.#pending.get(key) === current) this.#pending.delete(key);
+          current.controller.abort(reason);
+        }
+      });
+      // A caller may transfer its buffer to a worker immediately.
+      return current.shared ? bytes.slice() : bytes;
     } catch (error) {
       if (isAbort(error, options.signal)) throw error;
       throw wrapError("OPEN_FILE_FAILED", "Could not read the public file range", error);
@@ -134,6 +175,7 @@ export class PublicFileReader {
       );
     }
 
+    const pulls = new AbortController();
     let offset = start;
     let aborted = false;
     let removeAbortListener = (): void => {};
@@ -143,6 +185,7 @@ export class PublicFileReader {
         const abort = (): void => {
           aborted = true;
           removeAbortListener();
+          pulls.abort(abortReason(options.signal!));
           controller.error(abortReason(options.signal!));
         };
         options.signal.addEventListener("abort", abort, { once: true });
@@ -164,7 +207,7 @@ export class PublicFileReader {
           const bytes = await this.read(
             offset,
             Math.min(chunkSize, end - offset),
-            options,
+            { signal: pulls.signal },
           );
           if (aborted) return;
           if (bytes.byteLength === 0) {
@@ -179,7 +222,11 @@ export class PublicFileReader {
           if (!aborted) controller.error(error);
         }
       },
-      cancel: () => { aborted = true; removeAbortListener(); },
+      cancel: (reason) => {
+        aborted = true;
+        pulls.abort(reason);
+        removeAbortListener();
+      },
     });
   }
 
@@ -187,6 +234,10 @@ export class PublicFileReader {
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
+    for (const { controller } of this.#pending.values()) {
+      controller.abort(new DOMException("The file reader was closed", "AbortError"));
+    }
+    this.#pending.clear();
     for (const pipe of this.#pipes) {
       pipe.abort(new DOMException("The file reader was closed", "AbortError"));
     }

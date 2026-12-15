@@ -11,7 +11,7 @@ import { AutonomiError, UploadError, wrapError } from "./errors.js";
 import { createPublicFileReader, type PublicFileReader } from "./file-reader.js";
 import { abortable, isAbort, settledWithin, throwIfAborted } from "./internal/abort.js";
 import { getBindings, initializeClientWasm, type RawNetworkClient } from "./internal/runtime.js";
-import { isPlayableMedia, MediaBridge, primePlayback } from "./internal/media.js";
+import { isPlayableMedia, MediaBridge } from "./internal/media.js";
 import { assertStagingSupported, type WorkerWasmSource } from "./internal/staging.js";
 import {
   restoreCheckpoint, uploadBytes, uploadFileInWindows, type RecordBatchUploader,
@@ -159,12 +159,18 @@ export class AutonomiClient {
       // Copy policy before asynchronous setup or application callbacks can mutate it.
       const expected = options.expectedPaymentNetwork === undefined
         ? undefined : normalizeExpectedNetwork(options.expectedPaymentNetwork);
+      const connections = options.playbackConnections ?? "standard";
+      if (connections !== "standard" && connections !== "expanded") {
+        throw new AutonomiError("INVALID_SOURCE", "Unknown playback connection setting");
+      }
       report("Initializing the Autonomi browser core");
       const workerWasm = await abortable(initializeClientWasm(options.wasm), options.signal);
       const { BrowserNetworkClient } = getBindings();
       // Validate the complete selected profile before any seed is dialed.
       const endpoints = seeds.map(parseBootstrapMultiaddr);
-      network = new BrowserNetworkClient(endpoints);
+      network = connections === "expanded"
+        ? new BrowserNetworkClient(endpoints, true)
+        : new BrowserNetworkClient(endpoints);
       report(`Authenticating ${endpoints.length} bootstrap node${endpoints.length === 1 ? "" : "s"}`, { phase: "connecting" });
       connecting = network.connect(expected === undefined ? undefined : corePaymentNetwork(expected));
       const hello = await abortable(connecting, options.signal) as CoreHelloInfo;
@@ -902,7 +908,7 @@ export class AutonomiClient {
       if (options.primePlayback ?? isPlayableMedia(opened)) {
         report(`Priming playback of ${opened.name}`, { phase: "media" });
         // Not awaited: the reads only warm the reader's cache for the player.
-        void primePlayback(opened);
+        void opened.primePlayback();
       }
       await worker;
       source = await this.#media.attach(opened, {

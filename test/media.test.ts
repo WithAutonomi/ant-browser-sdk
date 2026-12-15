@@ -241,7 +241,7 @@ describe("playback priming", () => {
     const size = 100 * 1024 * 1024;
     const { reader, readRange } = readerOf(size);
     await primePlayback(reader);
-    expect(readRange.mock.calls).toEqual([
+    expect(readRange.mock.calls.map(call => call.slice(0, 2))).toEqual([
       [0, SDK_LIMITS.mediaPrimeHeadBytes],
       [size - SDK_LIMITS.mediaPrimeTailBytes, SDK_LIMITS.mediaPrimeTailBytes],
     ]);
@@ -252,7 +252,7 @@ describe("playback priming", () => {
     const { reader, readRange } = readerOf(size);
     const media = vi.spyOn(reader, "readMediaBlock").mockResolvedValue(new Uint8Array(1));
     await primePlayback(reader);
-    expect(media.mock.calls).toEqual([
+    expect(media.mock.calls.map(call => call.slice(0, 2))).toEqual([
       [0, SDK_LIMITS.mediaPrimeHeadBytes],
       [size - SDK_LIMITS.mediaPrimeTailBytes, SDK_LIMITS.mediaPrimeTailBytes],
       [size - 1, 1],
@@ -263,10 +263,10 @@ describe("playback priming", () => {
   it("reads a small file once and never overlaps head and tail", async () => {
     const { reader, readRange } = readerOf(4_000);
     await primePlayback(reader);
-    expect(readRange.mock.calls).toEqual([[0, 4_000]]);
+    expect(readRange.mock.calls.map(call => call.slice(0, 2))).toEqual([[0, 4_000]]);
     const middle = readerOf(SDK_LIMITS.mediaPrimeHeadBytes + 10);
     await primePlayback(middle.reader);
-    expect(middle.readRange.mock.calls).toEqual([
+    expect(middle.readRange.mock.calls.map(call => call.slice(0, 2))).toEqual([
       [0, SDK_LIMITS.mediaPrimeHeadBytes],
       [SDK_LIMITS.mediaPrimeHeadBytes, 10],
     ]);
@@ -283,5 +283,34 @@ describe("playback priming", () => {
     expect(isPlayableMedia({ name: "clip.MOV", contentType: "application/octet-stream" })).toBe(true);
     expect(isPlayableMedia({ name: "report.pdf", contentType: "application/pdf" })).toBe(false);
     expect(isPlayableMedia({ name: "file.bin", contentType: "" })).toBe(false);
+  });
+});
+
+describe("MP4 metadata hints", () => {
+  it.each(["normal", "extended", "front", "invalid", "fragmented"])("bounds %s box offsets", async (kind) => {
+    const offset = kind === "extended" ? 5 * 2 ** 30 : 4 * 2 ** 20;
+    const size = offset + 512 * 1024;
+    const bytes = new Uint8Array(64);
+    const view = new DataView(bytes.buffer);
+    view.setUint32(0, 16);
+    bytes.set(new TextEncoder().encode("ftyp"), 4);
+    bytes.set(new TextEncoder().encode(kind === "front" ? "moov" : kind === "fragmented" ? "moof" : "mdat"), 20);
+    view.setUint32(16, kind === "extended" ? 1 : kind === "invalid" ? size : offset - 16);
+    if (kind === "extended") view.setBigUint64(24, BigInt(offset - 16));
+    const raw = {
+      name: "film.mp4", contentType: "video/mp4", size,
+      readRange: vi.fn(async () => Uint8Array.of(0)),
+      readMediaBlock: vi.fn(async (start: number, length: number) => start ? new Uint8Array(length) : bytes),
+      pipeTo: vi.fn(), close: vi.fn(), free: vi.fn(),
+    };
+    const reader = createPublicFileReader(raw, "");
+    await reader.primePlayback();
+    expect(raw.readMediaBlock).toHaveBeenCalledTimes(2);
+    if (kind === "normal" || kind === "extended") {
+      expect(raw.readRange).toHaveBeenCalledWith(offset, 1, expect.any(AbortSignal));
+    } else {
+      expect(raw.readRange).not.toHaveBeenCalled();
+    }
+    reader.close();
   });
 });

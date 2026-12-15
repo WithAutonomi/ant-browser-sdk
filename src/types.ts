@@ -252,6 +252,8 @@ export type WasmSource =
   | WebAssembly.Module;
 
 export interface ClientOptions {
+  /** Increase WebRTC pool and active playback dial limits on this client only. */
+  playbackConnections?: "standard" | "expanded";
   payment?: PaymentProvider;
   /** Reject authenticated metadata unless its chain and both contracts match this identity. */
   expectedPaymentNetwork?: PaymentNetwork;

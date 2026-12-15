@@ -205,3 +205,24 @@ interruptions and ordinary downloads separately before release.
 
 See the [playback validation](../audits/2026-12-15-browser-playback.md) for
 the two-video results and limits of the comparison.
+
+### Streaming policy shared with native readers
+
+The SDK owns the lifecycle of identical in-flight pulls, separating exact
+and short responses. Waiters receive independent buffers. Only the last
+cancellation aborts the raw pull. Calls settling after cancellation cannot
+remove replacement work or free an active WASM reader. No completed bytes
+are retained by the wrapper.
+
+Custom players and the service worker use the same `primePlayback` helper.
+The page starts bounded head and tail reads together. For MP4 the head
+can indicate where a large trailing index begins. The parser inspects at
+most 64 top-level headers, checks extended lengths against file bounds,
+stops on an early moov and requests at most one extra byte after mdat.
+A misplaced hint costs a record fetch. No MP4 parsing is required in Rust.
+
+The shared core plans sequential reads and seeks, selects likely connected
+holders and adapts the delay for a second GET. Racing can increase duplicate
+traffic. The policy is scoped to playback. Expanding WebRTC connection
+limits is an independent per-client option, disabled by default. It affects
+only the browser transport. The SDK opens no connections to future holders.
