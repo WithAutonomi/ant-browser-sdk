@@ -1292,7 +1292,7 @@ npm pack --dry-run
 ```
 
 `npm run sync:wasm` fetches a clean checkout of
-[`ant-client`](https://github.com/WithAutonomi/ant-client) main into a temporary
+[`ant-client` main on GitLab](https://gitlab.com/autonomi/ant-client/-/tree/main) into a temporary
 directory and builds it with the committed `Cargo.lock`. Set `ANT_CLIENT_REF` to
 build another branch, tag, or full commit SHA. Compiled dependencies are cached
 in `.cache/ant-core-wasm` (or `CARGO_TARGET_DIR`). To develop the Rust boundary,
@@ -1301,6 +1301,10 @@ The sync records the canonical GitHub or GitLab URL when the checkout's
 origin matches one of the official ant-client repositories. Other origins
 are recorded as `local` to avoid including credentials or local paths in
 the package. Development builds are subject to the same release checks.
+
+The licence generator also reads third-party notices from GitHub during sync.
+If it hits the anonymous API rate limit, set `GH_TOKEN` or `GITHUB_TOKEN` for
+that command.
 
 WASM protocol changes and matching SDK types must ship in the same SDK release.
 `src/wasm/source.json` records the source commit, whether the checkout was dirty,
@@ -1311,8 +1315,10 @@ produced them; it ships in `dist/wasm`. The sync also writes
 every crate in the WASM, produced by `scripts/third_party_notices`) and
 `src/wasm/RUST-STD-COPYRIGHT.html` (the Rust standard library's notices from that
 toolchain), which ship next to the binary. `npm run verify:wasm` checks the
-release requirements: the binary, notices, generator and config match their
-recorded hashes and the binary is a clean build of a commit on `ant-client` main.
+binary, notices, generator and config against their recorded hashes. It requires
+a clean GitLab build and fetches the commit history of `autonomi/ant-client`
+main to verify that the recorded revision is the tip or one of its ancestors.
+Verification requires Git and access to GitLab. No API token is needed.
 
 ### Releasing to npm
 

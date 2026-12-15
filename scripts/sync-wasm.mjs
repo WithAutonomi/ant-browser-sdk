@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkoutRepository, releaseRepository as repository } from "./ant-client-source.mjs";
+import { checkoutRepository, releaseBranch, releaseRepository as repository } from "./ant-client-source.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -13,10 +13,10 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const features = ["browser-wasm", "browser-staged-records"];
 
 // ANT_CLIENT_DIR builds a local checkout as-is, for developing the Rust boundary.
-// Otherwise a clean checkout of ANT_CLIENT_REF (default: main) is fetched from GitHub,
+// Otherwise a clean checkout of ANT_CLIENT_REF (default: main) is fetched from GitLab,
 // which is what releases ship.
 const localCheckout = process.env.ANT_CLIENT_DIR;
-const ref = process.env.ANT_CLIENT_REF ?? "main";
+const ref = process.env.ANT_CLIENT_REF ?? `refs/heads/${releaseBranch}`;
 if (localCheckout && process.env.ANT_CLIENT_REF) {
   throw new Error("Set either ANT_CLIENT_DIR or ANT_CLIENT_REF, not both.");
 }

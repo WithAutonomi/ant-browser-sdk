@@ -9,8 +9,9 @@ untrusted protocol data must continue to be validated by the shared Rust/WASM co
 When changing the Rust boundary, develop against a local `ant-client` checkout
 with `ANT_CLIENT_DIR=/path/to/ant-client npm run sync:wasm`, update the TypeScript
 types, and test both the SDK and the real-browser demo against a browser-enabled
-devnet. Once the Rust change is on `ant-client` main, run `npm run sync:wasm`
-to rebuild from a clean checkout of main; releases ship only such a build.
+devnet. Once the Rust change lands on
+[`ant-client` main on GitLab](https://gitlab.com/autonomi/ant-client/-/tree/main),
+run `npm run sync:wasm` to rebuild from a clean checkout for release.
 Syncing needs the Rust tools listed in the README and, for the licence notices,
 Python 3.11 or newer.
 
