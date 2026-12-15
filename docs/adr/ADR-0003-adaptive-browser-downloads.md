@@ -202,3 +202,6 @@ candidates for awaited media and scales concurrent preconnects with its GET
 budget. Discovery and verification still run to completion. The choice
 avoids a second scheduling policy in JavaScript. Evaluate startup, post-seek
 interruptions and ordinary downloads separately before release.
+
+See the [playback validation](../audits/2026-12-15-browser-playback.md) for
+the two-video results and limits of the comparison.
