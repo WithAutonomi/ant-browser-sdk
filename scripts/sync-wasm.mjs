@@ -4,9 +4,9 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkoutRepository, releaseRepository as repository } from "./ant-client-source.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const repository = "https://github.com/WithAutonomi/ant-client";
 
 // The SDK stages encrypted records for batch uploads. The core gates the
 // existing uploadRecords export separately from browser reads.
@@ -138,7 +138,7 @@ try {
   const status = run("git", ["status", "--porcelain", "--untracked-files=no"], { cwd: antClient });
   const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
   await writeFile(join(staging, "source.json"), `${JSON.stringify({
-    repository,
+    repository: localCheckout ? checkoutRepository(antClient) : repository,
     revision,
     dirty: status.length > 0,
     target: "wasm32-unknown-unknown",

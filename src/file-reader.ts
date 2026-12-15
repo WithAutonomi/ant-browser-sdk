@@ -67,14 +67,16 @@ export class PublicFileReader {
   /** Best-effort header and index reads for a custom player. No bytes are retained by the SDK. */
   async primePlayback(options: ReadOptions = {}): Promise<void> {
     this.#assertOpen();
-    throwIfAborted(options.signal);
-    await primePlayback(this, options);
-    throwIfAborted(options.signal);
+    const signal = options.signal;
+    throwIfAborted(signal);
+    await primePlayback(this, signal ? { signal } : {});
+    throwIfAborted(signal);
   }
 
   async #read(start: number, length: number, options: ReadOptions, media: boolean): Promise<Uint8Array> {
     this.#assertOpen();
-    throwIfAborted(options.signal);
+    const signal = options.signal;
+    throwIfAborted(signal);
     if (!Number.isSafeInteger(start) || start < 0) {
       throw new AutonomiError("OPEN_FILE_FAILED", "Range start must be a non-negative integer");
     }
@@ -104,7 +106,7 @@ export class PublicFileReader {
     const current = pending;
     current.waiters++;
     try {
-      const bytes = await abortable(current.operation, options.signal, (reason) => {
+      const bytes = await abortable(current.operation, signal, (reason) => {
         if (--current.waiters === 0) {
           if (this.#pending.get(key) === current) this.#pending.delete(key);
           current.controller.abort(reason);
@@ -113,7 +115,7 @@ export class PublicFileReader {
       // A caller may transfer its buffer to a worker immediately.
       return current.shared ? bytes.slice() : bytes;
     } catch (error) {
-      if (isAbort(error, options.signal)) throw error;
+      if (isAbort(error, signal)) throw error;
       throw wrapError("OPEN_FILE_FAILED", "Could not read the public file range", error);
     }
   }
@@ -152,7 +154,8 @@ export class PublicFileReader {
   /** Stream a sequential plaintext range while keeping memory use bounded. */
   stream(options: StreamOptions = {}): ReadableStream<Uint8Array> {
     this.#assertOpen();
-    throwIfAborted(options.signal);
+    const signal = options.signal;
+    throwIfAborted(signal);
     const start = options.start ?? 0;
     const end = options.end ?? this.size;
     const chunkSize = options.chunkSize ?? SDK_LIMITS.defaultStreamChunkBytes;
@@ -181,15 +184,15 @@ export class PublicFileReader {
     let removeAbortListener = (): void => {};
     return new ReadableStream<Uint8Array>({
       start: (controller) => {
-        if (!options.signal) return;
+        if (!signal) return;
         const abort = (): void => {
           aborted = true;
           removeAbortListener();
-          pulls.abort(abortReason(options.signal!));
-          controller.error(abortReason(options.signal!));
+          pulls.abort(abortReason(signal));
+          controller.error(abortReason(signal));
         };
-        options.signal.addEventListener("abort", abort, { once: true });
-        removeAbortListener = () => options.signal?.removeEventListener("abort", abort);
+        signal.addEventListener("abort", abort, { once: true });
+        removeAbortListener = () => signal.removeEventListener("abort", abort);
       },
       pull: async (controller) => {
         if (aborted) return;

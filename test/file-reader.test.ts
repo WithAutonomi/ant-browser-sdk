@@ -229,6 +229,25 @@ describe("in-flight reads", () => {
     return { reader: createPublicFileReader(raw, ""), calls, raw };
   }
 
+  it.each(["read", "readMediaBlock", "primePlayback", "stream"] as const)(
+    "retains the original abort signal for %s when callers reuse their options",
+    async method => {
+      const { reader, calls } = pendingReader();
+      const original = new AbortController();
+      const options = { signal: original.signal };
+      const pending = method === "stream" ? reader.stream(options).getReader().read()
+        : method === "primePlayback" ? reader.primePlayback(options)
+        : reader[method](0, 4, options);
+      await vi.waitFor(() => expect(calls.length).toBeGreaterThan(0));
+      options.signal = new AbortController().signal;
+      original.abort("old request");
+      await expect(pending).rejects.toBe("old request");
+      expect(calls[0]!.signal.reason).toBe("old request");
+      calls.forEach(call => call.finish(Uint8Array.of(7)));
+      reader.close();
+    },
+  );
+
   it("isolates transferred buffers, exact reads and subsequent calls", async () => {
     const { reader, calls } = pendingReader();
     const first = reader.readMediaBlock(0, 4);

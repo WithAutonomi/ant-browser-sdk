@@ -1,6 +1,6 @@
 {
-  "repository": "https://github.com/WithAutonomi/ant-client",
-  "revision": "0e4ed6c7118e7a9071ab56bf747e0287dcb8800a",
+  "repository": "https://gitlab.com/autonomi/ant-client",
+  "revision": "b3d9912a85fb1ec7de41210ea9f494f3d4e0d0c4",
   "dirty": false,
   "target": "wasm32-unknown-unknown",
   "features": [
@@ -8,11 +8,11 @@
     "browser-staged-records"
   ],
   "defaultFeatures": false,
-  "cargoLockSha256": "730cce66fd2adfdbcdd89811ed8dc6bb9a88c6c0512dbb1523b72e4b37d00342",
-  "wasmSha256": "cd9820ec2727496d5d63483b86153694c9e752af3dd0f750e8fd296f9d191b7f",
+  "cargoLockSha256": "e036c608af22a0d4a3f218a895c58c84769f0275adbfe30b4b50a2772abb7fd3",
+  "wasmSha256": "f71d259d494d974c0c030fad1a433732417e158229c527173e5c8f39549ad447",
   "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)",
   "wasmPack": "wasm-pack 0.15.0",
-  "noticesSha256": "f9a3016dc79688327e4a138593f63c1105ad1b9c240eb5ae6c7546bf2b0f723d",
+  "noticesSha256": "7b900565884e4f2836387a24e76b697be580fd32af5f1a6f563f30ac7d6fd796",
   "rustStdCopyrightSha256": "5647be074c8edf7339fd863055923a8fc80bc5610a8d4661ec3b767b9d392c27",
   "noticesGeneratorSha256": "fbae032f6ae379d81311ceeabb2d23cd9d40af1a69ca0b422a50b632d7b31bd7",
   "noticesConfigSha256": "1d5154cdb0705f6eed668288a0e31f31f273dace0a404f97c091c3d2bdd72cf3"
