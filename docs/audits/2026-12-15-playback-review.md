@@ -53,3 +53,5 @@ Using the encrypted mock peer and five ranges from the earlier audit, the candid
 The core branch includes compatible updates to serde_json, saorsa-pqc and fips204. The same RustSec database reported six findings on the previous lockfile and two on the new one. The two outstanding transitive dependencies are tracked on [ant-client !20](https://gitlab.com/autonomi/ant-client/-/merge_requests/20). No audit exceptions were added.
 
 The local development package records the GitLab ant-client repository. The release gate still requires the configured GitHub main branch. As expected, `npm run verify:wasm` rejected the draft build and accepted the existing SDK main package in a clean control. Before publishing, the merged changes must be available on the configured release source and a fresh main build must pass the gate.
+
+See the [GitLab source verification follow-up](2026-12-15-gitlab-release-source.md) for the updated release check.
