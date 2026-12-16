@@ -64,12 +64,12 @@ export async function primePlayback(reader: PublicFileReader, options: ReadOptio
     const candidate = indexCandidate(bytes, reader.size, tailStart);
     // A long trailing moov can start before the last 64 KiB. One bounded
     // probe reaches its first record, even on a file larger than 4 GiB.
-    if (candidate !== undefined) await reader.read(candidate, 1, options);
+    if (candidate !== undefined) await reader.readMetadataBlock(candidate, 1, options);
   })];
   if (tailStart < reader.size) {
-    reads.push(reader.readMediaBlock(tailStart, reader.size - tailStart, options).then(async (bytes) => {
+    reads.push(reader.readMetadataBlock(tailStart, reader.size - tailStart, options).then(async (bytes) => {
       if (bytes.byteLength > 0 && tailStart + bytes.byteLength < reader.size) {
-        await reader.readMediaBlock(reader.size - 1, 1, options);
+        await reader.readMetadataBlock(reader.size - 1, 1, options);
       }
     }));
   }

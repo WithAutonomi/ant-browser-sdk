@@ -20,6 +20,7 @@ export interface RawFileReader {
   readonly name: string;
   readRange(start: number, length: number, signal?: AbortSignal): Promise<Uint8Array>;
   readMediaBlock?(start: number, limit: number, signal?: AbortSignal): Promise<Uint8Array>;
+  readMetadataBlock?(start: number, limit: number, signal?: AbortSignal): Promise<Uint8Array>;
   pipeTo(destination: WritableStream<Uint8Array>, options?: PipeOptions): Promise<PipeResult>;
   close(): void;
   free(): void;

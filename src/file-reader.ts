@@ -52,7 +52,7 @@ export class PublicFileReader {
     length: number,
     options: ReadOptions = {},
   ): Promise<Uint8Array> {
-    return this.#read(start, length, options, false);
+    return this.#read(start, length, options, "range");
   }
 
   /**
@@ -61,7 +61,15 @@ export class PublicFileReader {
    * result means EOF or a zero limit. Ordinary read() keeps exact ranges.
    */
   async readMediaBlock(start: number, limit: number, options: ReadOptions = {}): Promise<Uint8Array> {
-    return this.#read(start, limit, options, true);
+    return this.#read(start, limit, options, "media");
+  }
+
+  /**
+   * Read a bounded metadata block without advancing playback. Like
+   * readMediaBlock(), this can stop at the first record boundary.
+   */
+  async readMetadataBlock(start: number, limit: number, options: ReadOptions = {}): Promise<Uint8Array> {
+    return this.#read(start, limit, options, "metadata");
   }
 
   /** Best-effort header and index reads for a custom player. No bytes are retained by the SDK. */
@@ -73,7 +81,7 @@ export class PublicFileReader {
     throwIfAborted(signal);
   }
 
-  async #read(start: number, length: number, options: ReadOptions, media: boolean): Promise<Uint8Array> {
+  async #read(start: number, length: number, options: ReadOptions, kind: "range" | "media" | "metadata"): Promise<Uint8Array> {
     this.#assertOpen();
     const signal = options.signal;
     throwIfAborted(signal);
@@ -86,18 +94,23 @@ export class PublicFileReader {
         `Range length must be an integer from 0 through ${SDK_LIMITS.maxRangeBytes}`,
       );
     }
-    // Exact reads must never inherit the shorter media response. Only
-    // unsettled calls are shared, so the next read always re-enters the core.
-    const key = `${media ? "media" : "range"}:${start}+${length}`;
+    // Equal byte ranges can have different lengths and scheduling effects.
+    // Share only unsettled calls of the same kind.
+    const key = `${kind}:${start}+${length}`;
     let pending = this.#pending.get(key);
     if (!pending) {
       const controller = new AbortController();
-      const operation = this.#call(() => media && this.#raw.readMediaBlock
-        ? this.#raw.readMediaBlock(start, length, controller.signal)
-        : this.#raw.readRange(start, length, controller.signal))
-        .finally(() => {
-          if (this.#pending.get(key)?.controller === controller) this.#pending.delete(key);
-        });
+      const operation = this.#call(() => {
+        if (kind === "metadata" && this.#raw.readMetadataBlock) {
+          return this.#raw.readMetadataBlock(start, length, controller.signal);
+        }
+        if (kind !== "range" && this.#raw.readMediaBlock) {
+          return this.#raw.readMediaBlock(start, length, controller.signal);
+        }
+        return this.#raw.readRange(start, length, controller.signal);
+      }).finally(() => {
+        if (this.#pending.get(key)?.controller === controller) this.#pending.delete(key);
+      });
       pending = { operation, controller, waiters: 0, shared: false };
       this.#pending.set(key, pending);
     } else {

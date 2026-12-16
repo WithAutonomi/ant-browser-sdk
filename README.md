@@ -980,6 +980,11 @@ This returns at most `limit` bytes and can stop at the current plaintext
 chunk boundary. Advance by the returned length. A zero limit or the end of
 the file returns an empty array. Use `reader.read()` for exact ranges.
 
+To inspect an index separately, use
+`reader.readMetadataBlock(start, limit, { signal })`. It can return a short
+block at the same boundaries and leaves the playback position intact.
+Use `readMediaBlock` for actual seeks, including seeks near the end of the file.
+
 ```ts
 let offset = 0;
 while (offset < reader.size) {
@@ -991,7 +996,7 @@ while (offset < reader.size) {
 ```
 
 Simultaneous identical pulls share an outstanding operation and receive
-separate transferable buffers. Exact and media pulls are independent.
+separate transferable buffers. Exact, playback and metadata pulls are independent.
 Aborting the last waiter, cancelling a stream or closing a reader signals
 the underlying WASM work. The SDK keeps no completed ranges.
 

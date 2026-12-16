@@ -224,12 +224,12 @@ describe("in-flight reads", () => {
       new Promise<Uint8Array>((finish) => calls.push({ signal: signal!, finish }));
     const raw = {
       name: "movie.mp4", size: 12, contentType: "video/mp4",
-      readRange: read, readMediaBlock: read, close: vi.fn(), free: vi.fn(), pipeTo: vi.fn(),
+      readRange: read, readMediaBlock: read, readMetadataBlock: read, close: vi.fn(), free: vi.fn(), pipeTo: vi.fn(),
     };
     return { reader: createPublicFileReader(raw, ""), calls, raw };
   }
 
-  it.each(["read", "readMediaBlock", "primePlayback", "stream"] as const)(
+  it.each(["read", "readMediaBlock", "readMetadataBlock", "primePlayback", "stream"] as const)(
     "retains the original abort signal for %s when callers reuse their options",
     async method => {
       const { reader, calls } = pendingReader();
@@ -247,6 +247,25 @@ describe("in-flight reads", () => {
       reader.close();
     },
   );
+
+  it("shares metadata probes without absorbing playback or exact reads of the same bytes", async () => {
+    const { reader, calls } = pendingReader();
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    const probes = [reader.readMetadataBlock(0, 4, options), reader.readMetadataBlock(0, 4, options)];
+    const media = reader.readMediaBlock(0, 4);
+    const exact = reader.read(0, 4);
+    expect(calls).toHaveLength(3);
+    controller.abort("no longer needed");
+    await Promise.all(probes.map(probe => expect(probe).rejects.toBe("no longer needed")));
+    expect(calls.map(call => call.signal.aborted)).toEqual([true, false, false]);
+    calls[0]!.finish(Uint8Array.of(7));
+    calls[1]!.finish(Uint8Array.of(8));
+    calls[2]!.finish(new Uint8Array(4));
+    expect(await media).toEqual(Uint8Array.of(8));
+    expect(await exact).toHaveLength(4);
+    reader.close();
+  });
 
   it("isolates transferred buffers, exact reads and subsequent calls", async () => {
     const { reader, calls } = pendingReader();

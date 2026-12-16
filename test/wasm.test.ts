@@ -12,6 +12,7 @@ import { resumePointer } from "../src/pointers.js";
 describe("packaged Rust/WASM boundary", () => {
   it("ships the network client without standalone node clients or transport test seams", async () => {
     expect(wasmBindings.BrowserNetworkClient.prototype.connect).toBeTypeOf("function");
+    expect(wasmBindings.BrowserFileReader.prototype.readMetadataBlock).toBeTypeOf("function");
     const bytes = await readFile(new URL("../src/wasm/ant_core_bg.wasm", import.meta.url));
     const module = await WebAssembly.compile(bytes);
     const exports = [...Object.keys(wasmBindings), ...WebAssembly.Module.exports(module).map(value => value.name)];

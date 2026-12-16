@@ -302,9 +302,10 @@ describe("playback priming", () => {
     const size = 10_000_000;
     const { reader, readRange } = readerOf(size);
     const media = vi.spyOn(reader, "readMediaBlock").mockResolvedValue(new Uint8Array(1));
+    const metadata = vi.spyOn(reader, "readMetadataBlock").mockResolvedValue(new Uint8Array(1));
     await primePlayback(reader);
-    expect(media.mock.calls.map(call => call.slice(0, 2))).toEqual([
-      [0, SDK_LIMITS.mediaPrimeHeadBytes],
+    expect(media.mock.calls.map(call => call.slice(0, 2))).toEqual([[0, SDK_LIMITS.mediaPrimeHeadBytes]]);
+    expect(metadata.mock.calls.map(call => call.slice(0, 2))).toEqual([
       [size - SDK_LIMITS.mediaPrimeTailBytes, SDK_LIMITS.mediaPrimeTailBytes],
       [size - 1, 1],
     ]);
@@ -351,17 +352,18 @@ describe("MP4 metadata hints", () => {
     const raw = {
       name: "film.mp4", contentType: "video/mp4", size,
       readRange: vi.fn(async () => Uint8Array.of(0)),
-      readMediaBlock: vi.fn(async (start: number, length: number) => start ? new Uint8Array(length) : bytes),
+      readMediaBlock: vi.fn(async () => bytes),
+      readMetadataBlock: vi.fn(async (_start: number, length: number) => new Uint8Array(length)),
       pipeTo: vi.fn(), close: vi.fn(), free: vi.fn(),
     };
     const reader = createPublicFileReader(raw, "");
     await reader.primePlayback();
-    expect(raw.readMediaBlock).toHaveBeenCalledTimes(2);
-    if (kind === "normal" || kind === "extended") {
-      expect(raw.readRange).toHaveBeenCalledWith(offset, 1, expect.any(AbortSignal));
-    } else {
-      expect(raw.readRange).not.toHaveBeenCalled();
-    }
+    expect(raw.readMediaBlock).toHaveBeenCalledTimes(1);
+    expect(raw.readRange).not.toHaveBeenCalled();
+    const tail = SDK_LIMITS.mediaPrimeTailBytes;
+    const probes = [[size - tail, tail]];
+    if (kind === "normal" || kind === "extended") probes.push([offset, 1]);
+    expect(raw.readMetadataBlock.mock.calls.map(call => call.slice(0, 2))).toEqual(probes);
     reader.close();
   });
 });

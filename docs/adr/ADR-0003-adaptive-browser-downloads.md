@@ -242,4 +242,17 @@ from affecting a subsequent seek to the same offset. A browser can discard
 a stream without notifying the worker. The block deadline still applies,
 and any traffic the transport has already dispatched may finish. The core
 keeps active readers, prioritises the tail probe over a wider startup window
-and retires unclaimed speculative reads on an interior seek.
+and retires unclaimed speculative reads on a seek.
+
+### Explicit metadata reads (2026-12-16)
+
+The header establishes a playback position. The tail, its last byte when
+a block ends early, and the optional MP4 index hint use `readMetadataBlock`.
+These requests can span different records or start next to a playback pull.
+Guessing intent from a final record cannot distinguish a real seek into
+that record from a probe, and fails when the tail starts one record earlier.
+
+Identical in-flight requests share an SDK operation only within the same
+kind of read. The core can still share a record fetch between playback,
+metadata and exact ranges. It owns scheduling and cancellation. The SDK
+retains no completed data and makes no assumptions about record sizes.
