@@ -4,15 +4,19 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkoutRepository, releaseBranch, releaseRepository as repository } from "./ant-client-source.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const repository = "https://github.com/WithAutonomi/ant-client";
+
+// The SDK stages encrypted records for batch uploads. The core gates the
+// existing uploadRecords export separately from browser reads.
+const features = ["browser-wasm", "browser-staged-records"];
 
 // ANT_CLIENT_DIR builds a local checkout as-is, for developing the Rust boundary.
-// Otherwise a clean checkout of ANT_CLIENT_REF (default: main) is fetched from GitHub,
+// Otherwise a clean checkout of ANT_CLIENT_REF (default: main) is fetched from GitLab,
 // which is what releases ship.
 const localCheckout = process.env.ANT_CLIENT_DIR;
-const ref = process.env.ANT_CLIENT_REF ?? "main";
+const ref = process.env.ANT_CLIENT_REF ?? `refs/heads/${releaseBranch}`;
 if (localCheckout && process.env.ANT_CLIENT_REF) {
   throw new Error("Set either ANT_CLIENT_DIR or ANT_CLIENT_REF, not both.");
 }
@@ -80,7 +84,7 @@ try {
       "ant-core",
       "--no-default-features",
       "--features",
-      "browser-wasm",
+      features.join(","),
       "--target",
       "wasm32-unknown-unknown",
       "--config",
@@ -115,7 +119,7 @@ try {
       crate,
       "--no-default-features",
       "--features",
-      "browser-wasm",
+      features.join(","),
       ...(cleanCheckout ? ["--locked"] : []),
     ],
     {
@@ -134,11 +138,11 @@ try {
   const status = run("git", ["status", "--porcelain", "--untracked-files=no"], { cwd: antClient });
   const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
   await writeFile(join(staging, "source.json"), `${JSON.stringify({
-    repository,
+    repository: localCheckout ? checkoutRepository(antClient) : repository,
     revision,
     dirty: status.length > 0,
     target: "wasm32-unknown-unknown",
-    features: ["browser-wasm"],
+    features,
     defaultFeatures: false,
     cargoLockSha256: sha256(await readFile(resolve(antClient, "Cargo.lock"))),
     wasmSha256: sha256(await readFile(join(staging, "ant_core_bg.wasm"))),
