@@ -65,6 +65,11 @@ export class BrowserFileReader {
      */
     readMediaBlock(start: number, length: number, signal?: AbortSignal | null): Promise<Uint8Array>;
     /**
+     * Like readMediaBlock, but leaves the playback cursor and its
+     * read-ahead plan intact. Use for independent metadata at any offset.
+     */
+    readMetadataBlock(start: number, length: number, signal?: AbortSignal | null): Promise<Uint8Array>;
+    /**
      * Read up to 4 MiB. Positions above 4 GiB are supported without truncation.
      * Fractions, negatives, and integers not exactly representable in JS fail.
      */
@@ -395,36 +400,6 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
-    readonly __wbg_browserfileencryptor_free: (a: number, b: number) => void;
-    readonly __wbg_browseriterativelookup_free: (a: number, b: number) => void;
-    readonly browserfileencryptor_finish: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
-    readonly browserfileencryptor_new: (a: number, b: any) => [number, number, number];
-    readonly browserfileencryptor_nextRecord: (a: number) => [number, number, number];
-    readonly browseriterativelookup_addCandidates: (a: number, b: any) => [number, number];
-    readonly browseriterativelookup_new: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
-    readonly browseriterativelookup_queriedPeers: (a: number) => [number, number, number];
-    readonly browseriterativelookup_results: (a: number) => [number, number, number];
-    readonly browseriterativelookup_run: (a: number, b: any) => any;
-    readonly contentAddress: (a: number, b: number) => [number, number];
-    readonly createFileLink: (a: number, b: number) => [number, number, number, number];
-    readonly createManifest: (a: any) => [number, number, number];
-    readonly decodeManifest: (a: number, b: number) => [number, number, number];
-    readonly decodeMerklePaymentReceipt: (a: any, b: number, c: number, d: any) => [number, number, number];
-    readonly decodePublicDataMap: (a: number, b: number) => [number, number, number];
-    readonly decryptPublicFile: (a: number, b: number, c: any) => [number, number, number];
-    readonly encryptPublicFile: (a: number, b: number) => [number, number, number];
-    readonly mainnetNetworkDefaults: () => [number, number, number];
-    readonly parseBrowserManifest: (a: any) => [number, number, number];
-    readonly parseManifestLink: (a: number, b: number) => [number, number, number];
-    readonly parseResponseFrame: (a: number, b: number) => [number, number, number];
-    readonly parseWebRtcDirectMultiaddr: (a: any) => [number, number, number];
-    readonly paymentQuoteHash: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
-    readonly serverAnswerFromEndpoint: (a: any, b: number, c: number) => [number, number, number];
-    readonly start: () => void;
-    readonly verifyRecord: (a: number, b: number, c: number, d: number) => [number, number, number, number];
-    readonly verifyStorageQuote: (a: any, b: number, c: number, d: number, e: number) => [number, number, number];
-    readonly webRtcDirectV2ServerCredential: (a: number, b: number) => [number, number, number, number];
-    readonly browsernetworkclient_reconcileFailedUploadPayment: (a: number, b: number, c: number, d: any, e: any) => any;
     readonly __wbg_browserfilereader_free: (a: number, b: number) => void;
     readonly __wbg_browsernetworkclient_free: (a: number, b: number) => void;
     readonly browserfilereader_close: (a: number) => void;
@@ -432,6 +407,7 @@ export interface InitOutput {
     readonly browserfilereader_name: (a: number) => [number, number];
     readonly browserfilereader_pipeTo: (a: number, b: any, c: number) => any;
     readonly browserfilereader_readMediaBlock: (a: number, b: number, c: number, d: number) => any;
+    readonly browserfilereader_readMetadataBlock: (a: number, b: number, c: number, d: number) => any;
     readonly browserfilereader_readRange: (a: number, b: number, c: number, d: number) => any;
     readonly browserfilereader_size: (a: number) => number;
     readonly browsernetworkclient_close: (a: number) => void;
@@ -454,6 +430,36 @@ export interface InitOutput {
     readonly browsernetworkclient_uploadStagedPublicFile: (a: number, b: any, c: any, d: any, e: any, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => any;
     readonly pointerAddress: (a: number, b: number) => [number, number, number, number];
     readonly recoverPointerPayment: (a: number, b: number, c: any) => [number, number, number];
+    readonly __wbg_browserfileencryptor_free: (a: number, b: number) => void;
+    readonly __wbg_browseriterativelookup_free: (a: number, b: number) => void;
+    readonly browserfileencryptor_finish: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly browserfileencryptor_new: (a: number, b: any) => [number, number, number];
+    readonly browserfileencryptor_nextRecord: (a: number) => [number, number, number];
+    readonly browseriterativelookup_addCandidates: (a: number, b: any) => [number, number];
+    readonly browseriterativelookup_new: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly browseriterativelookup_queriedPeers: (a: number) => [number, number, number];
+    readonly browseriterativelookup_results: (a: number) => [number, number, number];
+    readonly browseriterativelookup_run: (a: number, b: any) => any;
+    readonly browsernetworkclient_reconcileFailedUploadPayment: (a: number, b: number, c: number, d: any, e: any) => any;
+    readonly contentAddress: (a: number, b: number) => [number, number];
+    readonly createFileLink: (a: number, b: number) => [number, number, number, number];
+    readonly createManifest: (a: any) => [number, number, number];
+    readonly decodeManifest: (a: number, b: number) => [number, number, number];
+    readonly decodeMerklePaymentReceipt: (a: any, b: number, c: number, d: any) => [number, number, number];
+    readonly decodePublicDataMap: (a: number, b: number) => [number, number, number];
+    readonly decryptPublicFile: (a: number, b: number, c: any) => [number, number, number];
+    readonly encryptPublicFile: (a: number, b: number) => [number, number, number];
+    readonly mainnetNetworkDefaults: () => [number, number, number];
+    readonly parseBrowserManifest: (a: any) => [number, number, number];
+    readonly parseManifestLink: (a: number, b: number) => [number, number, number];
+    readonly parseResponseFrame: (a: number, b: number) => [number, number, number];
+    readonly parseWebRtcDirectMultiaddr: (a: any) => [number, number, number];
+    readonly paymentQuoteHash: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
+    readonly serverAnswerFromEndpoint: (a: any, b: number, c: number) => [number, number, number];
+    readonly start: () => void;
+    readonly verifyRecord: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly verifyStorageQuote: (a: any, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly webRtcDirectV2ServerCredential: (a: number, b: number) => [number, number, number, number];
     readonly BrotliDecoderCreateInstance: (a: number, b: number, c: number) => number;
     readonly BrotliDecoderDecompress: (a: number, b: number, c: number, d: number) => number;
     readonly BrotliDecoderDecompressPrealloc: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => void;
