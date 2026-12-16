@@ -30,8 +30,9 @@
         <input id="payment-rpc" type="url" autocomplete="off" placeholder="http://127.0.0.1:8545" />
         <label for="private-key">Disposable funded private key</label>
         <input id="private-key" type="password" autocomplete="off" placeholder="0x…" />
-        <label for="file">Public file</label>
-        <input id="file" type="file" />
+        <label for="file">Public files to upload together</label>
+        <input id="file" type="file" multiple />
+        <p>Large batches or failed Merkle lookups can require several payments.</p>
         <button id="upload" disabled>Sign, pay, and upload</button>
         <output id="result"></output>
       </section>

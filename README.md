@@ -257,8 +257,13 @@ storage if it must survive a page reload; `client.files` is only an in-memory li
 of public files for the current client instance.
 
 Uploads use the shared native coordinator. `paymentMode` defaults to `"auto"`,
-which selects Merkle payment at the native record-count threshold and falls back
-to single-node waves if candidate pools cannot be filled before payment. Set
+which selects Merkle payment at 64 distinct unpaid records. The browser
+collects up to two candidate pools at a time across uploads on one client.
+If preparation times out, loses network connectivity or runs short of peers,
+the core switches to per-record quotes in waves of up to 64. This can cost
+more and require several wallet confirmations. `onProgress` reports the
+failed pool number, reason and switch before fresh quotes are collected.
+Wallet and recovery failures never trigger a change of payment method. Set
 `paymentMode: "single"` or `paymentMode: "merkle"` to force a mode. Ethers and
 wagmi providers support both; custom providers implement optional `payMerkle`
 to submit Rust-generated calldata and decode the confirmed receipt through
@@ -266,6 +271,43 @@ to submit Rust-generated calldata and decode the confirmed receipt through
 Results report the mode actually used as `paymentMode`, like native
 `payment_mode_used`: `"merkle"` once any record was paid through a Merkle batch,
 otherwise `"single"`.
+
+### Upload several files together
+
+`uploadBatch()` gives the core one ordered list of encrypted records to
+deduplicate, quote and store. Each input keeps its own file descriptor.
+
+```ts
+const inputs = Array.from(filePicker.files ?? []);
+const result = await client.uploadBatch(inputs, {
+  visibility: "private",
+  payment,
+  paymentMode: "auto",
+  onProgress: ({ message }) => showStatus(message),
+  onCheckpoint: checkpoint => saveBatchCheckpoint(checkpoint),
+});
+await savePrivateFiles(result.files);
+```
+
+Use the returned `files` in input order. Private uploads withhold every
+file's DataMap. Keep those maps safe so you can read the files later.
+Omit `visibility` to publish public files and receive their addresses.
+`payments`, `paymentMode` and `storageCostAtto` describe the whole batch.
+One Merkle payment can cover up to 256 records. Larger batches, records
+already on the network and fallback can change the number of payments.
+
+Pass a nonempty array of Files, Blobs or Uint8Arrays. The SDK snapshots byte
+arrays and stages each file using a worker and IndexedDB. The complete batch
+must fit in local storage and contain at most 4,096 staged records. If it
+doesn't fit, preparation stops before payment. Use smaller batches or
+`upload()` for a file that needs multiple staging windows.
+
+On failure, `recovery.fileCount` identifies a batch. Call
+`client.resumeUploadBatch(recovery, { payment })` to authorize any new
+payment, or omit `payment` to reuse confirmed payments only. After a reload,
+pass the saved `checkpoint` to `uploadBatch()` with the original inputs in
+the same order, visibility, payment mode and payment network. Discarding a
+recovery releases staged files. It cannot reverse a payment.
 
 ### Private uploads
 
@@ -1197,6 +1239,8 @@ and traffic policy remain deployment responsibilities.
 | `getNetworkDefaults()` | Read bundled mainnet WebRTC seeds, payment identity, and default RPC |
 | `client.findClosest()` | Discover nodes closest to a 32-byte hex target |
 | `client.upload()` | Self-encrypt, pay for, and publish a public file |
+| `client.uploadBatch()` | Stage public or private files together for a shared payment plan |
+| `client.resumeUploadBatch()` | Retry a retained multi-file upload with its payment history |
 | `client.pendingUploads` | Inspect retained input and payment history after failures |
 | `client.resumeUpload()` | Resume retained input with explicit authorization for new payments |
 | `recovery.discard()` | Release retained input after pending work settles |
@@ -1250,7 +1294,7 @@ file, and reads either a public address or a loaded `.datamap` file.
 ## Maintainer workflow
 
 The checked-in WASM artifact keeps npm installs independent of a Rust toolchain.
-It is the `ant-core` crate built with `--no-default-features --features browser-wasm`.
+It is the `ant-core` crate built with `--no-default-features --features browser-wasm,browser-staged-records`.
 To rebuild it from the latest `ant-client` main:
 
 ```bash
@@ -1262,7 +1306,7 @@ npm pack --dry-run
 ```
 
 `npm run sync:wasm` fetches a clean checkout of
-[`ant-client`](https://github.com/WithAutonomi/ant-client) main into a temporary
+[`ant-client`](https://gitlab.com/autonomi/ant-client) main into a temporary
 directory and builds it with the committed `Cargo.lock`. Set `ANT_CLIENT_REF` to
 build another branch, tag, or full commit SHA. Compiled dependencies are cached
 in `.cache/ant-core-wasm` (or `CARGO_TARGET_DIR`). To develop the Rust boundary,

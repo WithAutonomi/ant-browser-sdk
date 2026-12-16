@@ -73,6 +73,8 @@ export type {
   SaveResult,
   StreamOptions,
   ResumeUploadOptions,
+  UploadBatchOptions,
+  UploadBatchResult,
   UploadPayment,
   UploadRecovery,
   UploadOptions,
