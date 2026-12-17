@@ -400,16 +400,8 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
-    readonly __wbg_browserfilereader_free: (a: number, b: number) => void;
+    readonly browsernetworkclient_reconcileFailedUploadPayment: (a: number, b: number, c: number, d: any, e: any) => any;
     readonly __wbg_browsernetworkclient_free: (a: number, b: number) => void;
-    readonly browserfilereader_close: (a: number) => void;
-    readonly browserfilereader_contentType: (a: number) => [number, number];
-    readonly browserfilereader_name: (a: number) => [number, number];
-    readonly browserfilereader_pipeTo: (a: number, b: any, c: number) => any;
-    readonly browserfilereader_readMediaBlock: (a: number, b: number, c: number, d: number) => any;
-    readonly browserfilereader_readMetadataBlock: (a: number, b: number, c: number, d: number) => any;
-    readonly browserfilereader_readRange: (a: number, b: number, c: number, d: number) => any;
-    readonly browserfilereader_size: (a: number) => number;
     readonly browsernetworkclient_close: (a: number) => void;
     readonly browsernetworkclient_connect: (a: number, b: number) => any;
     readonly browsernetworkclient_createPointer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any, i: any, j: number) => any;
@@ -430,6 +422,15 @@ export interface InitOutput {
     readonly browsernetworkclient_uploadStagedPublicFile: (a: number, b: any, c: any, d: any, e: any, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => any;
     readonly pointerAddress: (a: number, b: number) => [number, number, number, number];
     readonly recoverPointerPayment: (a: number, b: number, c: any) => [number, number, number];
+    readonly __wbg_browserfilereader_free: (a: number, b: number) => void;
+    readonly browserfilereader_close: (a: number) => void;
+    readonly browserfilereader_contentType: (a: number) => [number, number];
+    readonly browserfilereader_name: (a: number) => [number, number];
+    readonly browserfilereader_pipeTo: (a: number, b: any, c: number) => any;
+    readonly browserfilereader_readMediaBlock: (a: number, b: number, c: number, d: number) => any;
+    readonly browserfilereader_readMetadataBlock: (a: number, b: number, c: number, d: number) => any;
+    readonly browserfilereader_readRange: (a: number, b: number, c: number, d: number) => any;
+    readonly browserfilereader_size: (a: number) => number;
     readonly __wbg_browserfileencryptor_free: (a: number, b: number) => void;
     readonly __wbg_browseriterativelookup_free: (a: number, b: number) => void;
     readonly browserfileencryptor_finish: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
@@ -440,7 +441,6 @@ export interface InitOutput {
     readonly browseriterativelookup_queriedPeers: (a: number) => [number, number, number];
     readonly browseriterativelookup_results: (a: number) => [number, number, number];
     readonly browseriterativelookup_run: (a: number, b: any) => any;
-    readonly browsernetworkclient_reconcileFailedUploadPayment: (a: number, b: number, c: number, d: any, e: any) => any;
     readonly contentAddress: (a: number, b: number) => [number, number];
     readonly createFileLink: (a: number, b: number) => [number, number, number, number];
     readonly createManifest: (a: any) => [number, number, number];
