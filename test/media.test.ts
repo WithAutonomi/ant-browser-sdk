@@ -323,6 +323,23 @@ describe("playback priming", () => {
     reader.close();
   });
 
+  it("rejects both a pending prime and its shared player read on close", async () => {
+    const readMediaBlock = vi.fn((_start: number, _size: number, signal?: AbortSignal) =>
+      new Promise<Uint8Array>((_, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }));
+    const reader = createPublicFileReader({
+      name: "clip.webm", contentType: "video/webm", size: 12, readMediaBlock,
+      readRange: vi.fn(), pipeTo: vi.fn(), close: vi.fn(), free: vi.fn(),
+    }, "");
+    const prime = reader.primePlayback();
+    const pull = reader.readMediaBlock(0, 12);
+    reader.close();
+    expect(readMediaBlock).toHaveBeenCalledOnce();
+    await Promise.all([prime, pull].map(promise =>
+      expect(promise).rejects.toMatchObject({ name: "AbortError" })));
+  });
+
   it("cancels the final probe after a short header", async () => {
     const controller = new AbortController();
     const readMetadataBlock = vi.fn(async (_start: number, _limit: number, signal?: AbortSignal) => {

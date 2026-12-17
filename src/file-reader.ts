@@ -24,7 +24,7 @@ export class PublicFileReader {
   readonly contentType: string;
 
   #raw: RawFileReader;
-  #closed = false;
+  #closeReason?: DOMException;
   #active = 0;
   #freed = false;
   #pending = new Map<string, PendingRead>();
@@ -43,7 +43,7 @@ export class PublicFileReader {
   }
 
   get closed(): boolean {
-    return this.#closed;
+    return this.#closeReason !== undefined;
   }
 
   /** Read one plaintext range. Reads past end-of-file are truncated. */
@@ -79,6 +79,7 @@ export class PublicFileReader {
     throwIfAborted(signal);
     await primePlayback(this, signal ? { signal } : {});
     throwIfAborted(signal);
+    if (this.#closeReason) throw this.#closeReason;
   }
 
   async #read(start: number, length: number, options: ReadOptions, kind: "range" | "media" | "metadata"): Promise<Uint8Array> {
@@ -209,7 +210,7 @@ export class PublicFileReader {
       },
       pull: async (controller) => {
         if (aborted) return;
-        if (this.#closed) {
+        if (this.#closeReason) {
           removeAbortListener();
           controller.error(new AutonomiError("CLIENT_CLOSED", "Public file reader is closed"));
           return;
@@ -248,14 +249,14 @@ export class PublicFileReader {
 
   /** Release range caches. The reader cannot be reused after this call. */
   close(): void {
-    if (this.#closed) return;
-    this.#closed = true;
+    if (this.#closeReason) return;
+    this.#closeReason = new DOMException("The file reader was closed", "AbortError");
     for (const { controller } of this.#pending.values()) {
-      controller.abort(new DOMException("The file reader was closed", "AbortError"));
+      controller.abort(this.#closeReason);
     }
     this.#pending.clear();
     for (const pipe of this.#pipes) {
-      pipe.abort(new DOMException("The file reader was closed", "AbortError"));
+      pipe.abort(this.#closeReason);
     }
     try {
       this.#raw.close();
@@ -277,14 +278,14 @@ export class PublicFileReader {
   }
 
   #freeWhenIdle(): void {
-    if (this.#closed && this.#active === 0 && !this.#freed) {
+    if (this.#closeReason && this.#active === 0 && !this.#freed) {
       this.#freed = true;
       this.#raw.free();
     }
   }
 
   #assertOpen(): void {
-    if (this.#closed) {
+    if (this.#closeReason) {
       throw new AutonomiError("CLIENT_CLOSED", "Public file reader is closed");
     }
   }

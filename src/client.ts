@@ -907,8 +907,9 @@ export class AutonomiClient {
       reader = opened;
       if (options.primePlayback ?? isPlayableMedia(opened)) {
         report(`Priming playback of ${opened.name}`, { phase: "media" });
-        // Not awaited: the reads only warm the reader's cache for the player.
-        void opened.primePlayback();
+        // Closing the source can interrupt these optional probes. The
+        // player reports any error that affects a requested block.
+        void opened.primePlayback().catch(() => undefined);
       }
       await worker;
       source = await this.#media.attach(opened, {

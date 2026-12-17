@@ -178,6 +178,9 @@ Rust/WASM client, and SDK together; older protocol versions are rejected. The bo
 `chunk_protocol` capability used by the shared ant-core Client.
 
 Pass `wasm` when the bundled WASM asset must be served from a custom location.
+Deploy the binary and JavaScript from the same package version and use a
+versioned asset URL. Initialization rejects a binary missing the required reader or staged upload exports
+with `INITIALIZATION_FAILED`. You can retry with the matching binary.
 The SDK compiles one module per page and shares that exact module with every
 `File`/`Blob` upload worker. Later connections without `wasm` reuse it. An explicit
 later source must contain the same bytes (or be the same compiled module);
@@ -975,7 +978,7 @@ worker with the SDK to enable shorter blocks. Older workers still get exact read
 
 Custom players can call `reader.primePlayback({ signal })` once after opening
 a reader. This best-effort operation ignores network errors and rejects on
-cancellation. Start playback with `reader.readMediaBlock(start, limit, { signal })`.
+cancellation, including when you close the reader. Start playback with `reader.readMediaBlock(start, limit, { signal })`.
 This returns at most `limit` bytes and can stop at the current plaintext
 chunk boundary. Advance by the returned length. A zero limit or the end of
 the file returns an empty array. Use `reader.read()` for exact ranges.

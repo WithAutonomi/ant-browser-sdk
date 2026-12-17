@@ -1,4 +1,5 @@
 import initAntCore, {
+  type InitOutput,
   BrowserNetworkClient,
   parseWebRtcDirectMultiaddr,
   decodeMerklePaymentReceipt,
@@ -140,6 +141,23 @@ export async function initializeClientWasm(
           state.loaded = loaded;
           const module = loaded instanceof WebAssembly.Module
             ? loaded : await WebAssembly.compile(loaded);
+          // The generated JS methods exist even when a stale custom WASM
+          // source lacks their exports. Check before pinning the singleton:
+          // the old readRange also ignores and leaks the signal handle.
+          const functions = new Set(WebAssembly.Module.exports(module)
+            .filter(entry => entry.kind === "function").map(entry => entry.name));
+          for (const name of [
+            "browserfilereader_readRange",
+            "browserfilereader_readMediaBlock",
+            "browserfilereader_readMetadataBlock",
+            // Built separately with the browser-staged-records feature.
+            "browsernetworkclient_uploadRecords",
+          ] satisfies (keyof InitOutput)[]) {
+            if (!functions.has(name)) {
+              throw new AutonomiError("INITIALIZATION_FAILED",
+                `Incompatible Autonomi WASM (missing ${name}). Serve the WASM bundled with this SDK version.`);
+            }
+          }
           await initAntCore({ module_or_path: module });
           return module;
         }),
