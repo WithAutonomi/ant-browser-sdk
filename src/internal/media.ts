@@ -1,6 +1,6 @@
 import { AutonomiError, errorMessage } from "../errors.js";
 import type { PublicFileReader } from "../file-reader.js";
-import type { MediaOptions, MediaSource } from "../types.js";
+import type { MediaOptions, MediaSource, ReadOptions } from "../types.js";
 import { SDK_LIMITS } from "../limits.js";
 import { getBrowserCapabilities } from "../capabilities.js";
 import { abortable, abortReason, throwIfAborted } from "./abort.js";
@@ -29,17 +29,56 @@ export function isPlayableMedia(file: Pick<PublicFileReader, "name" | "contentTy
 }
 
 /**
- * Read the head and the tail of the file at once. A player reads the header,
- * then seeks to the index that MP4 files usually keep at the end, and only
- * then plays; reading both now leaves them in the streaming reader's cache so
- * playback can start as soon as the element is attached. Failures are the
- * player's to discover and report; this never throws.
+ * Return the offset following an MP4's media data when a trailing index
+ * could start before our tail probe. Walk only top-level boxes present in
+ * the head. No payload scanning or allocation based on declared sizes.
  */
-export async function primePlayback(reader: PublicFileReader): Promise<void> {
+function indexCandidate(bytes: Uint8Array, size: number, tailStart: number): number | undefined {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let offset = 0;
+  for (let boxes = 0; boxes < 64 && offset + 8 <= bytes.length; boxes++) {
+    const type = view.getUint32(offset + 4);
+    if (offset === 0 && type !== 0x66747970) return; // ftyp
+    if (type === 0x6d6f6f76) return; // moov already in the head
+    let length = view.getUint32(offset);
+    const extended = length === 1;
+    if (extended) {
+      if (offset + 16 > bytes.length) return;
+      length = Number(view.getBigUint64(offset + 8));
+    }
+    if (!Number.isSafeInteger(length) || length < (extended ? 16 : 8) || length > size - offset) return;
+    offset += length;
+    if (type === 0x6d646174 && offset >= bytes.length) { // mdat
+      return offset < tailStart && offset <= size - 8 ? offset : undefined;
+    }
+  }
+  return;
+}
+
+/** Start the header and tail together. Only the player reports fetch errors. */
+export async function primePlayback(reader: PublicFileReader, options: ReadOptions = {}): Promise<void> {
   const head = Math.min(reader.size, SDK_LIMITS.mediaPrimeHeadBytes);
+  if (!head) return;
   const tailStart = Math.max(head, reader.size - SDK_LIMITS.mediaPrimeTailBytes);
-  const reads = [reader.read(0, head)];
-  if (tailStart < reader.size) reads.push(reader.read(tailStart, reader.size - tailStart));
+  const probeLastRecord = async (bytes: Uint8Array, requested: number) => {
+    if (bytes.byteLength > 0 && bytes.byteLength < requested) {
+      await reader.readMetadataBlock(reader.size - 1, 1, options);
+    }
+  };
+  const reads = [reader.readMediaBlock(0, head, options).then(async (bytes) => {
+    // A small file has no separate tail read. Its header can still stop
+    // at a record boundary before the end of the file.
+    const last = head === reader.size ? probeLastRecord(bytes, head) : undefined;
+    const candidate = indexCandidate(bytes, reader.size, tailStart);
+    // A long trailing moov can start before the last 64 KiB. One bounded
+    // probe reaches its first record, even on a file larger than 4 GiB.
+    const index = candidate !== undefined ? reader.readMetadataBlock(candidate, 1, options) : undefined;
+    await Promise.allSettled([last, index]);
+  })];
+  if (tailStart < reader.size) {
+    const tail = reader.size - tailStart;
+    reads.push(reader.readMetadataBlock(tailStart, tail, options).then(bytes => probeLastRecord(bytes, tail)));
+  }
   await Promise.allSettled(reads);
 }
 
@@ -136,6 +175,8 @@ export class MediaBridge {
       sessionId?: string;
       start?: number;
       length?: number;
+      allowShortBlock?: boolean;
+      cancellable?: boolean;
     };
     if (data?.type !== "autonomi-file-range") return;
     // Every bridge on this page receives this event. Only the owner may reply
@@ -143,6 +184,12 @@ export class MediaBridge {
     if (typeof data.sessionId !== "string" || !this.#sessions.has(data.sessionId)) return;
     const port = event.ports[0];
     if (!port) return;
+    const controller = data.cancellable === true ? new AbortController() : undefined;
+    if (controller) {
+      port.onmessage = (reply) => {
+        if (reply.data?.type === "cancel") controller.abort();
+      };
+    }
     try {
       const { start, length } = data;
       if (
@@ -158,14 +205,24 @@ export class MediaBridge {
       }
       const session = this.#sessions.get(data.sessionId);
       if (!session) return;
-      const bytes = await session.reader.read(start, length);
+      // An older worker expects an exact response for every request.
+      const options = controller ? { signal: controller.signal } : {};
+      const bytes = data.allowShortBlock === true
+        ? await session.reader.readMediaBlock(start, length, options)
+        : await session.reader.read(start, length, options);
+      if (controller?.signal.aborted) return;
       const owned =
         bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
           ? bytes
           : bytes.slice();
       port.postMessage({ ok: true, bytes: owned.buffer }, [owned.buffer]);
     } catch (error) {
-      port.postMessage({ ok: false, error: errorMessage(error) });
+      if (!controller?.signal.aborted) port.postMessage({ ok: false, error: errorMessage(error) });
+    } finally {
+      if (controller) {
+        port.onmessage = null;
+        port.close();
+      }
     }
   };
 

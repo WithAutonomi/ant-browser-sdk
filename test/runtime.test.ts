@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const init = vi.hoisted(() => vi.fn());
 vi.mock("../src/wasm/ant_core.js", () => ({
   default: init, BrowserNetworkClient: class {}, parseWebRtcDirectMultiaddr: vi.fn(),
 }));
-const bytes = () => Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
+const packaged = readFileSync(new URL("../src/wasm/ant_core_bg.wasm", import.meta.url));
+const bytes = () => Uint8Array.from(packaged);
 beforeEach(() => { vi.resetModules(); init.mockReset().mockResolvedValue({}); });
 afterEach(() => vi.unstubAllGlobals());
 it("shares the first compiled module across preinitialization and clients", async () => {
@@ -45,4 +47,25 @@ it("reuses a supplied compiled module and an already consumed response", async (
   const module = await initializeClientWasm(response);
   expect(await initializeClientWasm(response)).toBe(module);
   expect(await initializeClientWasm(module)).toBe(module);
+});
+
+it.each([
+  "browserfilereader_readRange",
+  "browserfilereader_readMediaBlock",
+  "browserfilereader_readMetadataBlock",
+  "browsernetworkclient_uploadRecords",
+])("rejects a stale module missing %s before binding and allows a retry", async (method) => {
+  const { initializeClientWasm } = await import("../src/internal/runtime.js");
+  // Rename an export in the real binary while keeping the module valid.
+  const stale = bytes();
+  const offset = Buffer.from(stale).indexOf(method);
+  expect(offset).toBeGreaterThan(0);
+  stale[offset] = 88;
+  const module = await WebAssembly.compile(stale);
+  await expect(initializeClientWasm(module)).rejects.toMatchObject({
+    code: "INITIALIZATION_FAILED", message: expect.stringContaining(method),
+  });
+  expect(init).not.toHaveBeenCalled();
+  await initializeClientWasm(bytes());
+  expect(init).toHaveBeenCalledOnce();
 });

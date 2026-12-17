@@ -15,7 +15,8 @@ with them directly.
 ## Features
 
 - Certificate-pinned WebRTC Direct connections and authenticated node discovery
-- Public-file self-encryption, content addressing, paid upload, and verified download
+- Public and private uploads with self-encryption and verified downloads
+- Multi-file uploads with a shared payment plan and resumable checkpoints
 - Incremental `File` and `Blob` processing in a worker with IndexedDB staging,
   in storage-bounded windows when a file does not fit the origin's quota
 - Optional Ethers v6 and Wagmi/Viem payment adapters
@@ -44,6 +45,31 @@ npm install @wagmi/core viem
 
 The package is ESM-only. Installing or building it with npm requires Node.js
 20.19 or newer.
+
+## Upgrading from 0.1.5 to 0.2.0
+
+Applications using `^0.1.5` need an explicit upgrade.
+
+```bash
+npm install --save-exact @withautonomi/ant-browser-sdk@0.2.0
+```
+
+Deploy the JavaScript, WASM and [media service worker](#seekable-media)
+from the same package. Update any custom WASM URL and reload open pages.
+A build missing the reader or staged upload functions fails initialization.
+
+| What you do today | What changes in 0.2.0 |
+| --- | --- |
+| Play a video with `createMediaSource()` | The updated worker can return playable bytes at record boundaries. Header and MP4 index reads start automatically for recognized media. |
+| Build a custom player | Use [media and metadata blocks](#custom-players) for playback and index probes. Keep `read()` for an exact range. |
+| Upload one file at a time | `upload()` still supports storage-bounded windows. Use [`uploadBatch()`](#upload-several-files-together) when several files should share a payment plan. |
+| Review wallet transactions | In `auto` mode, a transient Merkle preparation failure can lead to several per-record payments. Review each plan or explicitly select `merkle` to disallow fallback. |
+| Open a manifest | The core checks portable paths during creation and decoding. Fix names that collide across platforms before exporting. |
+
+The SDK bundles [ant-core from ant-client `645ed9e`](https://gitlab.com/autonomi/ant-client/-/commit/645ed9e902a859fb8a460a3453f014e2c54ae226).
+It shares record verification and streaming policy with native clients.
+WebRTC connection limits, service workers and MP4 probing are browser choices.
+Existing file addresses, DataMaps and IndexedDB storage require no migration.
 
 ## Network defaults
 
@@ -178,6 +204,9 @@ Rust/WASM client, and SDK together; older protocol versions are rejected. The bo
 `chunk_protocol` capability used by the shared ant-core Client.
 
 Pass `wasm` when the bundled WASM asset must be served from a custom location.
+Deploy the binary and JavaScript from the same package version and use a
+versioned asset URL. Initialization rejects a binary missing the required reader or staged upload exports
+with `INITIALIZATION_FAILED`. You can retry with the matching binary.
 The SDK compiles one module per page and shares that exact module with every
 `File`/`Blob` upload worker. Later connections without `wasm` reuse it. An explicit
 later source must contain the same bytes (or be the same compiled module);
@@ -238,6 +267,11 @@ await client.upload(bytes, {
 });
 ```
 
+The core checks encrypted chunks for recognizable file headers before payment
+where the bytes are available. An admission rejection can stop later payments.
+Retain existing proof and payment history if this happens partway through
+an upload. The browser SDK accepts file inputs and handles encryption.
+
 The Rust core owns content addressing, closest-node selection, storage-quote and
 commitment verification, payment-total calculation, quorum storage, fallback,
 and retries. A payment provider receives verified quotes or a prepared Merkle transaction.
@@ -257,8 +291,13 @@ storage if it must survive a page reload; `client.files` is only an in-memory li
 of public files for the current client instance.
 
 Uploads use the shared native coordinator. `paymentMode` defaults to `"auto"`,
-which selects Merkle payment at the native record-count threshold and falls back
-to single-node waves if candidate pools cannot be filled before payment. Set
+which selects Merkle payment at 64 distinct unpaid records. The browser
+collects up to two candidate pools at a time across uploads on one client.
+If preparation times out, loses network connectivity or runs short of peers,
+the core switches to per-record quotes in waves of up to 64. This can cost
+more and require several wallet confirmations. `onProgress` reports the
+failed pool number, reason and switch before fresh quotes are collected.
+Wallet and recovery failures never trigger a change of payment method. Set
 `paymentMode: "single"` or `paymentMode: "merkle"` to force a mode. Ethers and
 wagmi providers support both; custom providers implement optional `payMerkle`
 to submit Rust-generated calldata and decode the confirmed receipt through
@@ -266,6 +305,69 @@ to submit Rust-generated calldata and decode the confirmed receipt through
 Results report the mode actually used as `paymentMode`, like native
 `payment_mode_used`: `"merkle"` once any record was paid through a Merkle batch,
 otherwise `"single"`.
+
+### Upload several files together
+
+`uploadBatch()` gives the core one ordered list of encrypted records to
+deduplicate, quote and store. Each input keeps its own file descriptor.
+
+```ts
+const inputs = Array.from(filePicker.files ?? []);
+const result = await client.uploadBatch(inputs, {
+  visibility: "private",
+  payment,
+  paymentMode: "auto",
+  onProgress: ({ message }) => showStatus(message),
+  onCheckpoint: checkpoint => saveBatchCheckpoint(checkpoint),
+});
+await savePrivateFiles(result.files);
+```
+
+Private uploads withhold every file's DataMap. Keep those maps safe so you can read the files later.
+Omit `visibility` to publish public files and receive their addresses.
+`payments`, `paymentMode` and `storageCostAtto` describe the whole batch.
+One Merkle payment can cover up to 256 records. Larger batches, records
+already on the network and fallback can change the number of payments.
+
+Pass a nonempty array of `File`, `Blob` or `Uint8Array` inputs. Each file
+must meet the [upload limits](#limits-and-capability-discovery). Use a `File`
+to preserve a name. Unnamed inputs receive names such as `public-file-1.bin`.
+`UploadBatchOptions` applies one visibility and payment policy to every input.
+`UploadBatchResult` returns `files` in input order, including duplicates.
+
+The SDK copies byte arrays and stages encrypted records in IndexedDB through a
+worker. All inputs together must fit in the origin's available storage and
+stay within `SDK_LIMITS.maxUploadBatchRecords` **before deduplication**.
+Exceeding either limit stops preparation before payment. Use smaller batches
+or `upload()` for a file that needs multiple staging windows.
+
+#### Recover a batch
+
+A retained batch has one `UploadRecovery` with a `fileCount`, even when it
+contains only one file. Use `resumeUploadBatch()` for that handle. This
+example retries a chosen batch on the same page without authorizing a new
+transaction.
+
+```ts
+import type { AutonomiClient, UploadRecovery } from "@withautonomi/ant-browser-sdk";
+
+async function retryBatch(client: AutonomiClient, recovery: UploadRecovery) {
+  if (recovery.fileCount === undefined) throw new Error("Select a batch");
+  await recovery.settled;
+  return client.resumeUploadBatch(recovery);
+}
+```
+
+Obtain the handle from `UploadError.recovery` or `client.pendingUploads`.
+Resume reconciles pending submissions first. If it reports
+`RECOVERY_PAYMENT_REQUIRED`, review the new plan before calling
+`client.resumeUploadBatch(recovery, { payment })`. That call explicitly
+authorizes new payments. A timeout does not prove a transaction failed.
+
+After a page reload, pass the saved `checkpoint` to `uploadBatch()` with
+the original inputs in the same order, visibility, payment mode and payment
+network. Persist each checkpoint before continuing. Discarding a retained
+batch releases its staged files and cannot reverse a payment.
 
 ### Private uploads
 
@@ -705,6 +807,11 @@ published, shrunk form to keep the link short. Both forms identify the same
 content address, which the core derives from the DataMap. The ant CLI writes one for
 every upload (`ant manifest create`, `ant manifest link`, `ant manifest export`).
 
+For playback, keep the full root DataMap in a trusted `.ant` file when you
+have it. A root map already lists the file's encrypted records. A compact
+map may require fetching child maps first. Both forms still need the file
+data, and sharing an embedded private DataMap grants read access.
+
 The SDK decodes both forms without touching the network and reads any entry
 through the ordinary download, reader and media APIs:
 
@@ -763,6 +870,11 @@ timings above were measured with a draft build.
 link offline through Rust. It accepts existing upload results; it does not
 upload another file or publish the manifest. The core validates portable paths,
 rejects collisions, derives embedded addresses and sorts entries canonically.
+Use relative paths separated by `/`. Keep each component within 255 UTF-8 bytes
+and the entire path within 1,024. Avoid reserved names such as `CON.txt`,
+trailing dots or spaces, and `..`. Names such as `Music/Track.mp3` and
+`music/track.mp3` collide, as do `album` and `album/song.mp3`. These checks
+also apply when decoding a manifest.
 
 ```ts
 import { createManifest, createFileLink } from "@withautonomi/ant-browser-sdk";
@@ -946,40 +1058,117 @@ Copy it to the application's public root so it is served as
 cp node_modules/@withautonomi/ant-browser-sdk/dist/autonomi-stream-sw.js public/
 ```
 
-Then create a media source:
+Keep the source alive for as long as the player may seek or replay.
+Call the returned cleanup function when replacing or removing the player.
 
 ```ts
-const source = await client.createMediaSource(address);
-video.src = source.url;
+import type { AutonomiClient } from "@withautonomi/ant-browser-sdk";
 
-// Release the reader and range cache when playback is finished.
-source.close();
+async function attachVideo(client: AutonomiClient, video: HTMLVideoElement, address: string) {
+  const source = await client.createMediaSource(address);
+  video.src = source.url;
+  return () => {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+    source.close();
+  };
+}
 ```
 
-For audio and video content types, and common media extensions, creating the
-source also reads the first `SDK_LIMITS.mediaPrimeHeadBytes` (1 MiB) and the
-last `SDK_LIMITS.mediaPrimeTailBytes` (64 KiB) at once, in the background, as
-soon as its reader is open and while the service worker is still installing. A
-player reads the header, then seeks to the index MP4 files keep at the end,
-and only then plays; with both already in the reader's cache, playback starts
-as soon as the element is attached instead of after two sequential network
-reads. Pass `primePlayback: false` to skip this, or `true` to force it for a
-file the SDK does not recognise as media. Priming failures surface through
-the player, not through `createMediaSource()`.
+For audio and video content types and common media extensions, the SDK
+starts priming while the service worker installs. It requests up to 1 MiB
+from the start and up to 64 KiB from the end without overlapping those
+ranges. If the header covers a small file, it skips the separate tail
+request. A short final block triggers a probe of the last byte.
 
-The service worker translates HTTP byte-range requests into messages to the
-page-owned authenticated reader; it does not connect to Autonomi nodes itself.
-The page and client must therefore remain open while the media URL is in use.
-Multiple clients can serve independent media sources on the same page.
+For MP4, the SDK checks up to 64 top-level box headers in the first block.
+If the media data ends before the tail probe, a one-byte read there can
+reach a large trailing index earlier. This hint never changes the bytes a
+player receives. Pass `primePlayback: false` to skip priming or `true` to
+force it for an unrecognized file. The player reports read failures when
+it needs the affected bytes.
 
-A media source's reader is an ordinary random-access reader, like one from
-`openFile()`: it reads ahead once a read continues a previous one, so playback
-fetches the following records while it plays, but the first block a player
-waits for has the connections to itself. The core's streaming mode, which
-fetches up to four records of the next 32 MiB and the file's last record as soon
-as playback starts, delayed the first frame on the live network, so media
-sources no longer use it; priming reads the head and the tail instead. See
+The service worker asks the page's authenticated reader for HTTP byte ranges.
+Keep the page and client open for the life of the media URL. Multiple clients
+can serve independent media sources on the same page. Deploy the updated
+worker with the SDK to enable shorter blocks. Older workers still get exact reads.
+
+### Custom players
+
+| Reader method | Use it for | Length returned |
+| --- | --- | --- |
+| `read(start, length, { signal })` | A precise byte range, even across record boundaries | Requested bytes up to EOF |
+| `readMediaBlock(start, limit, { signal })` | Playback or a new seek position | Up to the next plaintext record boundary |
+| `readMetadataBlock(start, limit, { signal })` | A separate index or header probe that leaves playback in place | Same short-block rule |
+
+Custom players can call `reader.primePlayback({ signal })` once after opening
+a reader. It ignores network failures and rejects on cancellation or reader
+closure. For all three read methods the per-call maximum is 4 MiB. A zero
+limit or a position at or beyond EOF returns an empty array. A short block
+can have a successor. Advance by its actual length.
+
+```ts
+import type { PublicFileReader } from "@withautonomi/ant-browser-sdk";
+
+async function playFrom(
+  reader: PublicFileReader,
+  offset: number,
+  signal: AbortSignal,
+  write: (bytes: Uint8Array) => Promise<void>,
+) {
+  while (offset < reader.size) {
+    const block = await reader.readMediaBlock(offset, 1024 * 1024, { signal });
+    signal.throwIfAborted();
+    await write(block);
+    offset += block.byteLength;
+  }
+}
+```
+
+For a seek, abort the previous pull, stop its output and call `playFrom`
+with the new byte offset and a fresh signal. Use `readMediaBlock` even for
+a seek into the final record. Close the reader when the player is done.
+
+Simultaneous identical calls of the same kind share an outstanding operation
+and receive separate transferable buffers. Aborting one caller leaves the
+others active. A failed or cancelled overlapping exact read preserves pending
+playback. Closing the reader cancels its requests. The SDK keeps no completed
+ranges. Already dispatched traffic may still arrive.
+
+### WebRTC scheduling and stalled reads
+
+The core prioritizes the requested record over speculative reads on a busy
+peer. It can use an eligible authenticated connection while discovery
+continues. It still verifies each record. After two successful uncached
+foreground transfers of at least 1 MiB, the reader can race a second holder
+sooner when the first is silent. If a large partial reply stops progressing,
+an early retry needs an idle connected alternative. A second request can
+consume extra bandwidth. Ordinary reads retain the standard delay.
+
+A partially received frame has a size-dependent idle limit of 10 to 30
+seconds and a separate overall deadline. The core closes a stalled
+association. Data draining from an older request does not count as progress
+on a new one. Discovery, retries and recovery may outlast one frame timeout.
+
+| `playbackConnections` | Pooled associations | Foreground discovery dials per lookup | Connection setups per client during playback |
+| --- | ---: | ---: | ---: |
+| `"standard"` (default) | 64 | 16 | 32 |
+| `"expanded"` | 128 | 32 | 48 |
+
+These are ceilings. During active playback, four setup slots stay available
+for required work. After two qualifying transfers the client starts with
+24 setup slots in standard mode or 32 in expanded mode. It adjusts that
+budget in groups of three transfers as demand and browser load change.
+Existing attempts can finish when the limit falls.
+
+For a dedicated player with spare capacity, try
+`AutonomiClient.connect({ playbackConnections: "expanded" })`. The setting
+applies to that client only and can increase contention. It leaves bootstrap
+width and the download concurrency option unchanged. See
 [ADR-0003](docs/adr/ADR-0003-adaptive-browser-downloads.md).
+
+### Service worker lifecycle
 
 While a media source is open, the page messages the service worker every 10
 seconds. Firefox stops a worker that has had no new event for 30 seconds, even
@@ -1029,8 +1218,9 @@ payment pools are collected afterwards, with their own current-batch progress.
 `Confirmed available record` includes both and must not be counted as new writes.
 `Quoted record`, `Already present record`, and `Stored new record` carry stable
 record indices, which may arrive out of order; their numerators are not counts.
-Full-file downloads emit `Downloaded chunk completed/total` after verified
-record fetches; final reconstruction and file verification still follow.
+Full-file downloads report the verified chunk count, serving peer and GET
+attempts across retries. A cache hit reports zero attempts. Reconstruction
+and file verification still follow.
 Core diagnostic messages remain text, separate from the SDK's structured phase
 counters. Applications should not infer byte completion from lookup diagnostics.
 Merkle payment review and confirmed/reused payment receipts have explicit SDK
@@ -1136,7 +1326,9 @@ console.log(SDK_LIMITS.maxFileBytes, SDK_LIMITS.maxRangeBytes);
 | --- | --- |
 | `minFileBytes` / `maxUploadBytes` | 3 / 1,000,000,000 bytes for uploads |
 | `maxFileBytes` | Alias of the upload limit, retained for compatibility |
+| `maxUploadBatchRecords` | 4,096 staged records per batch before deduplication |
 | `maxRangeBytes` | 4 MiB per read or stream chunk |
+| `mediaPrimeHeadBytes` / `mediaPrimeTailBytes` | 1 MiB / 64 KiB for playback priming |
 | `defaultStreamChunkBytes` | 1 MiB |
 | `downloadConcurrency.min` / `.max` / `.default` | 1 / 256 / `"auto"` |
 | `defaultDownloadMemoryBytes` | 1,000,000,000 bytes, the default buffered-download `maxMemoryBytes` |
@@ -1197,6 +1389,8 @@ and traffic policy remain deployment responsibilities.
 | `getNetworkDefaults()` | Read bundled mainnet WebRTC seeds, payment identity, and default RPC |
 | `client.findClosest()` | Discover nodes closest to a 32-byte hex target |
 | `client.upload()` | Self-encrypt, pay for, and publish a public file |
+| `client.uploadBatch()` | Stage public or private files together for a shared payment plan |
+| `client.resumeUploadBatch()` | Retry a retained multi-file upload with its payment history |
 | `client.pendingUploads` | Inspect retained input and payment history after failures |
 | `client.resumeUpload()` | Resume retained input with explicit authorization for new payments |
 | `recovery.discard()` | Release retained input after pending work settles |
@@ -1213,6 +1407,10 @@ and traffic policy remain deployment responsibilities.
 | `client.download()` | Fetch, reconstruct, and verify a complete public file, private file or manifest entry |
 | `client.downloadAndSave()` | Download and open a browser save flow |
 | `client.openFile()` | Create a bounded random-access reader for a file or manifest entry |
+| `reader.read()` | Read an exact range up to EOF |
+| `reader.readMediaBlock()` | Read a bounded playback block or seek |
+| `reader.readMetadataBlock()` | Probe an index without moving playback |
+| `reader.primePlayback()` | Start best-effort header and index probes |
 | `client.createMediaSource()` | Create a seekable media URL through a service worker for a file or manifest entry |
 | `client.setPaymentProvider()` | Replace the default provider for future uploads |
 | `client.onProgress()` | Subscribe to progress and receive an unsubscribe function |
@@ -1246,11 +1444,16 @@ Each application is available under [`examples/`](examples). Build all five with
 `npm run build:examples`. The all-in-one example chooses public or private
 visibility and the payment mode, saves a private upload's DataMap as a `.datamap`
 file, and reads either a public address or a loaded `.datamap` file.
+The [private-key example](examples/private-key) uses `uploadBatch()` when
+you select multiple files. Use a disposable development wallet on a local
+devnet to try the payment flow.
 
 ## Maintainer workflow
 
 The checked-in WASM artifact keeps npm installs independent of a Rust toolchain.
-It is the `ant-core` crate built with `--no-default-features --features browser-wasm`.
+It is the `ant-core` crate built with
+`--no-default-features --features browser-wasm,browser-staged-records`.
+The SDK uses staged encrypted records for batch uploads.
 To rebuild it from the latest `ant-client` main:
 
 ```bash
@@ -1262,11 +1465,19 @@ npm pack --dry-run
 ```
 
 `npm run sync:wasm` fetches a clean checkout of
-[`ant-client`](https://github.com/WithAutonomi/ant-client) main into a temporary
+[`ant-client` main on GitLab](https://gitlab.com/autonomi/ant-client/-/tree/main) into a temporary
 directory and builds it with the committed `Cargo.lock`. Set `ANT_CLIENT_REF` to
 build another branch, tag, or full commit SHA. Compiled dependencies are cached
 in `.cache/ant-core-wasm` (or `CARGO_TARGET_DIR`). To develop the Rust boundary,
 build a local checkout as-is with `ANT_CLIENT_DIR=../ant-client npm run sync:wasm`.
+The sync records the canonical GitHub or GitLab URL when the checkout's
+origin matches one of the official ant-client repositories. Other origins
+are recorded as `local` to avoid including credentials or local paths in
+the package. Development builds are subject to the same release checks.
+
+The licence generator also reads third-party notices from GitHub during sync.
+If it hits the anonymous API rate limit, set `GH_TOKEN` or `GITHUB_TOKEN` for
+that command.
 
 WASM protocol changes and matching SDK types must ship in the same SDK release.
 `src/wasm/source.json` records the source commit, whether the checkout was dirty,
@@ -1277,8 +1488,10 @@ produced them; it ships in `dist/wasm`. The sync also writes
 every crate in the WASM, produced by `scripts/third_party_notices`) and
 `src/wasm/RUST-STD-COPYRIGHT.html` (the Rust standard library's notices from that
 toolchain), which ship next to the binary. `npm run verify:wasm` checks the
-release requirements: the binary, notices, generator and config match their
-recorded hashes and the binary is a clean build of a commit on `ant-client` main.
+binary, notices, generator and config against their recorded hashes. It requires
+a clean GitLab build and fetches the commit history of `autonomi/ant-client`
+main to verify that the recorded revision is the tip or one of its ancestors.
+Verification requires Git and access to GitLab. No API token is needed.
 
 ### Releasing to npm
 

@@ -35,19 +35,20 @@ connectButton.addEventListener("click", async () => {
 });
 
 uploadButton.addEventListener("click", async () => {
-  const file = fileInput.files?.[0];
+  const files = Array.from(fileInput.files ?? []);
   const key = privateKey.value.trim();
-  if (!client || !file || !key) {
-    write("Connect, choose a file, and enter a disposable funded private key.");
+  if (!client || !files.length || !key) {
+    write("Connect, choose files, and enter a disposable funded private key.");
     return;
   }
   uploadButton.disabled = true;
   result.value = "";
   try {
-    const uploaded = await client.upload(file, {
-      payment: createEthersPaymentProvider({ privateKey: key, rpcUrl: paymentRpc.value.trim() }),
-    });
-    result.value = `Uploaded as ${uploaded.file.address}`;
+    const payment = createEthersPaymentProvider({ privateKey: key, rpcUrl: paymentRpc.value.trim() });
+    const uploaded = files.length === 1
+      ? [(await client.upload(files[0]!, { payment })).file]
+      : (await client.uploadBatch(files, { payment })).files;
+    result.value = uploaded.map(file => `${file.name} (${file.address})`).join(", ");
   } catch (error) {
     writeError(error);
   } finally {

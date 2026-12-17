@@ -11,16 +11,16 @@ import { AutonomiError, UploadError, wrapError } from "./errors.js";
 import { createPublicFileReader, type PublicFileReader } from "./file-reader.js";
 import { abortable, isAbort, settledWithin, throwIfAborted } from "./internal/abort.js";
 import { getBindings, initializeClientWasm, type RawNetworkClient } from "./internal/runtime.js";
-import { isPlayableMedia, MediaBridge, primePlayback } from "./internal/media.js";
-import { assertStagingSupported, type WorkerWasmSource } from "./internal/staging.js";
+import { isPlayableMedia, MediaBridge } from "./internal/media.js";
+import { assertStagingSupported, newStagingSessionId, type WorkerWasmSource } from "./internal/staging.js";
 import {
-  restoreCheckpoint, uploadBytes, uploadFileInWindows, type RecordBatchUploader,
+  restoreCheckpoint, uploadBytes, uploadFileInWindows, uploadFilesTogether, type RecordBatchUploader,
 } from "./internal/upload-sources.js";
 import { unwrapWindowCheckpoint, wrapWindowCheckpoint } from "./internal/window-checkpoint.js";
 import { operationId, progressReporter, type Reporter, type OperationOutcome } from "./internal/progress.js";
 import {
   awaitUploadSettlement, claimUpload, paidReceipt, releaseUpload, retainUpload,
-  uploadResult, uploadSettlement, recordPayment, reconcilePayments, trackPayment, type RetainedUpload, type TrackedPayment,
+  uploadResult, uploadSettlement, recordPayment, reconcilePayments, trackPayment, type AnyUploadResult, type RetainedUpload, type TrackedPayment,
 } from "./internal/upload-recovery.js";
 import { snapshot } from "./internal/snapshot.js";
 import {
@@ -52,6 +52,8 @@ import type {
   SaveOptions,
   SaveResult,
   ResumeUploadOptions,
+  UploadBatchOptions,
+  UploadBatchResult,
   UploadRecovery,
   UploadOptions,
   UploadResult,
@@ -159,12 +161,18 @@ export class AutonomiClient {
       // Copy policy before asynchronous setup or application callbacks can mutate it.
       const expected = options.expectedPaymentNetwork === undefined
         ? undefined : normalizeExpectedNetwork(options.expectedPaymentNetwork);
+      const connections = options.playbackConnections ?? "standard";
+      if (connections !== "standard" && connections !== "expanded") {
+        throw new AutonomiError("INVALID_SOURCE", "Unknown playback connection setting");
+      }
       report("Initializing the Autonomi browser core");
       const workerWasm = await abortable(initializeClientWasm(options.wasm), options.signal);
       const { BrowserNetworkClient } = getBindings();
       // Validate the complete selected profile before any seed is dialed.
       const endpoints = seeds.map(parseBootstrapMultiaddr);
-      network = new BrowserNetworkClient(endpoints);
+      network = connections === "expanded"
+        ? new BrowserNetworkClient(endpoints, true)
+        : new BrowserNetworkClient(endpoints);
       report(`Authenticating ${endpoints.length} bootstrap node${endpoints.length === 1 ? "" : "s"}`, { phase: "connecting" });
       connecting = network.connect(expected === undefined ? undefined : corePaymentNetwork(expected));
       const hello = await abortable(connecting, options.signal) as CoreHelloInfo;
@@ -283,10 +291,28 @@ export class AutonomiClient {
   upload(input: File | Blob | Uint8Array, options?: UploadOptions & { visibility?: "public" }): Promise<UploadResult>;
   upload(input: File | Blob | Uint8Array, options: UploadOptions & { visibility: "private" }): Promise<UploadResult<PrivateFile>>;
   upload(input: File | Blob | Uint8Array, options?: UploadOptions): Promise<UploadResult<PublicFile | PrivateFile>>;
-  async upload(
-    input: File | Blob | Uint8Array,
-    options: UploadOptions = {},
-  ): Promise<UploadResult<PublicFile | PrivateFile>> {
+  upload(input: File | Blob | Uint8Array, options: UploadOptions = {}): Promise<AnyUploadResult> {
+    return this.#startUpload({ input }, options);
+  }
+
+  /**
+   * Stage a nonempty array of files for a shared payment plan. All encrypted
+   * records must fit in IndexedDB and within SDK_LIMITS.maxUploadBatchRecords
+   * before deduplication. Use upload() for a file that needs multiple windows.
+   * In auto mode, transient Merkle preparation failures can lead to additional
+   * wallet confirmations for per-record quotes. Keep private DataMaps safe.
+   */
+  uploadBatch(inputs: readonly (Blob | Uint8Array)[], options?: UploadBatchOptions & { visibility?: "public" }): Promise<UploadBatchResult>;
+  uploadBatch(inputs: readonly (Blob | Uint8Array)[], options: UploadBatchOptions & { visibility: "private" }): Promise<UploadBatchResult<PrivateFile>>;
+  uploadBatch(inputs: readonly (Blob | Uint8Array)[], options?: UploadBatchOptions): Promise<UploadBatchResult<PublicFile | PrivateFile>>;
+  uploadBatch(inputs: readonly (Blob | Uint8Array)[], options: UploadBatchOptions = {}): Promise<AnyUploadResult> {
+    return this.#startUpload({ inputs }, options);
+  }
+
+  async #startUpload(
+    source: { input: Blob | Uint8Array } | { inputs: readonly (Blob | Uint8Array)[] },
+    options: UploadOptions,
+  ): Promise<AnyUploadResult> {
     const operation = this.#startOperation(options);
     const report = this.#reporter("upload", options.onProgress, operation);
     try {
@@ -303,7 +329,28 @@ export class AutonomiClient {
         throw new AutonomiError("INVALID_SOURCE", 'Upload visibility must be "public" or "private"');
       }
       let retained: RetainedUpload;
-      if (input instanceof Uint8Array) {
+      const input = "input" in source ? source.input : undefined;
+      if ("inputs" in source) {
+        if (!Array.isArray(source.inputs) || !source.inputs.length) {
+          throw new AutonomiError("INVALID_SOURCE", "An upload batch needs at least one file");
+        }
+        if (source.inputs.length > SDK_LIMITS.maxUploadBatchRecords) {
+          throw new AutonomiError("INVALID_SOURCE", "Too many files for one upload batch");
+        }
+        assertStagingSupported();
+        const batch = Array.from(source.inputs, (item, index) => {
+          if (!(item instanceof Uint8Array || item instanceof Blob)) {
+            throw new AutonomiError("INVALID_SOURCE", "Batch inputs must be Files, Blobs or Uint8Arrays");
+          }
+          assertFileSize(item instanceof Uint8Array ? item.byteLength : item.size);
+          const blob = item instanceof Uint8Array ? new Blob([new Uint8Array(item)]) : item;
+          const name = typeof File === "function" && blob instanceof File ? blob.name : `${visibility}-file-${index + 1}.bin`;
+          return { blob, name, contentType: blob.type || "application/octet-stream", sessionId: newStagingSessionId() };
+        });
+        retained = retainUpload(this.#connection.paymentNetwork, {
+          batch, name: `${batch.length} files`, contentType: "application/octet-stream", visibility,
+        }, operation.id);
+      } else if (input instanceof Uint8Array) {
         assertFileSize(input.byteLength);
         const name = options.name ?? `${visibility}-file.bin`;
         report(`Preparing ${name}`);
@@ -369,10 +416,26 @@ export class AutonomiClient {
    * Retry retained input. New payments require an explicit provider on this call.
    * The result's file is a `PrivateFile` when `recovery.visibility` is `private`.
    */
-  async resumeUpload(
+  resumeUpload(recovery: UploadRecovery, options?: ResumeUploadOptions): Promise<UploadResult<PublicFile | PrivateFile>>;
+  resumeUpload(recovery: UploadRecovery, options: ResumeUploadOptions = {}): Promise<AnyUploadResult> {
+    return this.#resumeUpload(recovery, options, false);
+  }
+
+  /**
+   * Resume a retained batch identified by recovery.fileCount. Pending payments
+   * are reconciled first. Omit payment to reuse confirmed payments only.
+   * Pass a provider here to explicitly authorize new payments.
+   */
+  resumeUploadBatch(recovery: UploadRecovery, options?: ResumeUploadOptions): Promise<UploadBatchResult<PublicFile | PrivateFile>>;
+  resumeUploadBatch(recovery: UploadRecovery, options: ResumeUploadOptions = {}): Promise<AnyUploadResult> {
+    return this.#resumeUpload(recovery, options, true);
+  }
+
+  async #resumeUpload(
     recovery: UploadRecovery,
-    options: ResumeUploadOptions = {},
-  ): Promise<UploadResult<PublicFile | PrivateFile>> {
+    options: ResumeUploadOptions,
+    batch: boolean,
+  ): Promise<AnyUploadResult> {
     const operation = this.#startOperation(options);
     const report = this.#reporter("upload", options.onProgress, operation);
     try {
@@ -381,7 +444,7 @@ export class AutonomiClient {
       operation.recovery = recovery;
       await abortable(settled, operation.signal);
       throwIfAborted(operation.signal);
-      const state = claimUpload(recovery, this.#connection.paymentNetwork);
+      const state = claimUpload(recovery, this.#connection.paymentNetwork, batch);
       if (options.onCheckpoint) state.onCheckpoint = options.onCheckpoint;
       return await this.#runUpload(state, options.payment, true, true, operation, report, options.onPaymentSubmitted);
     } catch (error) {
@@ -400,7 +463,7 @@ export class AutonomiClient {
     operation: OperationScope,
     report: Reporter,
     onPaymentSubmitted?: (payment: PendingPayment) => void,
-  ): Promise<UploadResult<PublicFile | PrivateFile>> {
+  ): Promise<AnyUploadResult> {
     operation.recovery = state.handle;
     let paymentFailure: unknown;
     const payForQuotes = async (networkValue: unknown, quoteValue: unknown, persistValue?: unknown) => {
@@ -417,7 +480,7 @@ export class AutonomiClient {
         if (!payment) {
           throw new AutonomiError(
             "RECOVERY_PAYMENT_REQUIRED",
-            "Fresh quotes are not covered by a retained receipt; pass payment to resumeUpload() to authorize another payment",
+            "Fresh quotes are not covered by a retained receipt. Pass payment when resuming to authorize another payment",
           );
         }
         report("Waiting for storage payment", { phase: "payment", total: quotes.length, unit: "quotes" });
@@ -555,8 +618,9 @@ export class AutonomiClient {
             state.paymentMode ?? "auto", payForMerkle,
           )) as CoreRecordBatchResult;
         };
-        const uploading = state.cursor
-          ? uploadFileInWindows(state, uploadBatch, { report, signal: operation.signal, wasm: this.#workerWasm })
+        const context = { report, signal: operation.signal, wasm: this.#workerWasm };
+        const uploading = state.batch ? uploadFilesTogether(state, uploadBatch, context)
+          : state.cursor ? uploadFileInWindows(state, uploadBatch, context)
           : uploadBytes(state, uploadBatch, report);
         state.work = uploading.then((uploaded) => {
           state.result = uploadResult(state, uploaded);
@@ -566,9 +630,11 @@ export class AutonomiClient {
       }
       throwIfAborted(operation.signal);
       const result = state.result!;
-      if ("address" in result.file) this.#rememberFile(result.file);
-      report(`Uploaded ${result.file.name}`, {
-        phase: "complete", completed: result.file.size, total: result.file.size, unit: "bytes",
+      for (const file of "files" in result ? result.files : [result.file]) {
+        if ("address" in file) this.#rememberFile(file);
+      }
+      report(`Uploaded ${state.name}`, {
+        phase: "complete", completed: state.size, total: state.size, unit: "bytes",
       });
       try {
         await releaseUpload(state, "completed");
@@ -901,8 +967,9 @@ export class AutonomiClient {
       reader = opened;
       if (options.primePlayback ?? isPlayableMedia(opened)) {
         report(`Priming playback of ${opened.name}`, { phase: "media" });
-        // Not awaited: the reads only warm the reader's cache for the player.
-        void primePlayback(opened);
+        // Closing the source can interrupt these optional probes. The
+        // player reports any error that affects a requested block.
+        void opened.primePlayback().catch(() => undefined);
       }
       await worker;
       source = await this.#media.attach(opened, {

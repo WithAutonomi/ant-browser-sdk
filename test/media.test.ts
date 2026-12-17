@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { createContext, runInContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPublicFileReader, type PublicFileReader } from "../src/file-reader.js";
 import { isPlayableMedia, MediaBridge, primePlayback } from "../src/internal/media.js";
@@ -70,6 +72,83 @@ describe("MediaBridge service-worker registration", () => {
 
     expect(container.register).toHaveBeenCalledWith(defaultWorkerUrl, { scope: "/" });
   });
+  it("only sends short blocks to workers that opt in", async () => {
+    const worker = serviceWorker(defaultWorkerUrl);
+    const ready = registration(rootScopeUrl, worker);
+    const container = serviceWorkerContainer({ registrations: [ready], ready, controller: worker });
+    stubBrowser(container);
+    const reader = fileReader();
+    const exact = vi.spyOn(reader, "read").mockResolvedValue(new Uint8Array(8));
+    const media = vi.spyOn(reader, "readMediaBlock").mockResolvedValue(new Uint8Array(3));
+    const bridge = new MediaBridge();
+    try {
+      const source = await bridge.attach(reader, {});
+      const sessionId = new URL(source.url).pathname.split("/")[2];
+      const listener = vi.mocked(container.addEventListener).mock.calls.find(([type]) => type === "message")![1];
+      for (const flags of [{}, { allowShortBlock: true }]) {
+        const postMessage = vi.fn();
+        await (listener as (event: unknown) => Promise<void>)({
+          data: { type: "autonomi-file-range", sessionId, start: 5, length: 8, ...flags },
+          ports: [{ postMessage }],
+        });
+        expect(postMessage.mock.calls[0]![0].bytes.byteLength).toBe("allowShortBlock" in flags ? 3 : 8);
+      }
+      expect(exact).toHaveBeenCalledOnce();
+      expect(media).toHaveBeenCalledOnce();
+    } finally {
+      bridge.close();
+    }
+  });
+
+  it.each(["body", "request", "timeout"])("cancels just one range on %s cancellation", async (mode) => {
+    const worker = serviceWorker(defaultWorkerUrl);
+    const ready = registration(rootScopeUrl, worker);
+    const container = serviceWorkerContainer({ registrations: [ready], ready, controller: worker });
+    stubBrowser(container);
+    const reader = fileReader();
+    const bridge = new MediaBridge();
+    let finish!: () => void;
+    const signals: AbortSignal[] = [];
+    vi.spyOn(reader, "readMediaBlock").mockImplementation((_start, length, options) =>
+      new Promise<Uint8Array>((resolve, reject) => {
+        const signal = options!.signal!;
+        signals.push(signal);
+        signal.addEventListener("abort", () => reject(signal.reason));
+        finish = () => resolve(new Uint8Array(length));
+      }));
+    try {
+      const source = await bridge.attach(reader, {});
+      const listener = vi.mocked(container.addEventListener).mock.calls.find(([type]) => type === "message")![1];
+      const page = { postMessage: (data: unknown, ports: MessagePort[]) =>
+        (listener as (event: unknown) => Promise<void>)({ data, ports }) };
+      const deadlines: Array<() => void> = [];
+      const context = createContext({
+        URL, Response, Headers, ReadableStream, MessageChannel, AbortController,
+        setTimeout: (callback: () => void) => deadlines.push(callback), clearTimeout: () => {},
+        self: { addEventListener: () => {}, clients: { get: async () => page } },
+      });
+      runInContext(await readFile(new URL("../public/autonomi-stream-sw.js", import.meta.url), "utf8"), context);
+      const handle = runInContext("handleStreamRequest", context);
+      const controller = new AbortController();
+      const request = new Request(source.url, { signal: controller.signal });
+      const first: Response = await handle({ clientId: "tab", request }, new URL(source.url));
+      await vi.waitFor(() => expect(signals).toHaveLength(1));
+      const second: Response = await handle({ clientId: "tab", request: new Request(source.url) }, new URL(source.url));
+      await vi.waitFor(() => expect(signals).toHaveLength(2));
+      if (mode === "body") {
+        await first.body!.cancel();
+      } else {
+        if (mode === "request") controller.abort();
+        else deadlines[0]!();
+        await expect(first.arrayBuffer()).rejects.toThrow(mode === "request" ? /abort/i : /timed out/);
+      }
+      await vi.waitFor(() => expect(signals[0]!.aborted).toBe(true));
+      expect(signals[1]!.aborted).toBe(false);
+      finish();
+      expect((await second.arrayBuffer()).byteLength).toBe(reader.size);
+    } finally { bridge.close(); }
+  });
+
   it("routes each range only to its owning bridge when clients share a page", async () => {
     const worker = serviceWorker(defaultWorkerUrl);
     const sdkRegistration = registration(rootScopeUrl, worker);
@@ -213,19 +292,80 @@ describe("playback priming", () => {
     const size = 100 * 1024 * 1024;
     const { reader, readRange } = readerOf(size);
     await primePlayback(reader);
-    expect(readRange.mock.calls).toEqual([
+    expect(readRange.mock.calls.map(call => call.slice(0, 2))).toEqual([
       [0, SDK_LIMITS.mediaPrimeHeadBytes],
       [size - SDK_LIMITS.mediaPrimeTailBytes, SDK_LIMITS.mediaPrimeTailBytes],
     ]);
   });
 
-  it("reads a small file once and never overlaps head and tail", async () => {
-    const { reader, readRange } = readerOf(4_000);
+  it("probes the last record if the MP4 index crosses a boundary", async () => {
+    const size = 10_000_000;
+    const { reader, readRange } = readerOf(size);
+    const media = vi.spyOn(reader, "readMediaBlock").mockResolvedValue(new Uint8Array(1));
+    const metadata = vi.spyOn(reader, "readMetadataBlock").mockResolvedValue(new Uint8Array(1));
     await primePlayback(reader);
-    expect(readRange.mock.calls).toEqual([[0, 4_000]]);
+    expect(media.mock.calls.map(call => call.slice(0, 2))).toEqual([[0, SDK_LIMITS.mediaPrimeHeadBytes]]);
+    expect(metadata.mock.calls.map(call => call.slice(0, 2))).toEqual([
+      [size - SDK_LIMITS.mediaPrimeTailBytes, SDK_LIMITS.mediaPrimeTailBytes],
+      [size - 1, 1],
+    ]);
+    expect(readRange).not.toHaveBeenCalled();
+  });
+
+  it.each([768 * 1024, SDK_LIMITS.mediaPrimeHeadBytes])("probes the last byte once when a %i-byte file returns a short header", async (size) => {
+    const { reader, readRange } = readerOf(size);
+    const media = vi.spyOn(reader, "readMediaBlock").mockResolvedValue(new Uint8Array(Math.floor(size / 3)));
+    const metadata = vi.spyOn(reader, "readMetadataBlock").mockResolvedValue(Uint8Array.of(0));
+    await reader.primePlayback();
+    expect(media.mock.calls.map(call => call.slice(0, 2))).toEqual([[0, size]]);
+    expect(metadata.mock.calls.map(call => call.slice(0, 2))).toEqual([[size - 1, 1]]);
+    expect(readRange).not.toHaveBeenCalled();
+    reader.close();
+  });
+
+  it("rejects both a pending prime and its shared player read on close", async () => {
+    const readMediaBlock = vi.fn((_start: number, _size: number, signal?: AbortSignal) =>
+      new Promise<Uint8Array>((_, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }));
+    const reader = createPublicFileReader({
+      name: "clip.webm", contentType: "video/webm", size: 12, readMediaBlock,
+      readRange: vi.fn(), pipeTo: vi.fn(), close: vi.fn(), free: vi.fn(),
+    }, "");
+    const prime = reader.primePlayback();
+    const pull = reader.readMediaBlock(0, 12);
+    reader.close();
+    expect(readMediaBlock).toHaveBeenCalledOnce();
+    await Promise.all([prime, pull].map(promise =>
+      expect(promise).rejects.toMatchObject({ name: "AbortError" })));
+  });
+
+  it("cancels the final probe after a short header", async () => {
+    const controller = new AbortController();
+    const readMetadataBlock = vi.fn(async (_start: number, _limit: number, signal?: AbortSignal) => {
+      queueMicrotask(() => controller.abort("seek"));
+      return new Promise<Uint8Array>((_, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    });
+    const reader = createPublicFileReader({
+      name: "clip.webm", contentType: "video/webm", size: 12,
+      readMediaBlock: async () => new Uint8Array(4), readMetadataBlock,
+      readRange: vi.fn(), pipeTo: vi.fn(), close: vi.fn(), free: vi.fn(),
+    }, "");
+    await expect(reader.primePlayback({ signal: controller.signal })).rejects.toBe("seek");
+    expect(readMetadataBlock).toHaveBeenCalledOnce();
+    expect(readMetadataBlock.mock.calls[0]![2]?.aborted).toBe(true);
+    reader.close();
+  });
+
+  it("reads a small file once and never overlaps head and tail", async () => {
+    const { reader, readRange } = readerOf(4_000, vi.fn(async () => new Uint8Array(4_000)));
+    await primePlayback(reader);
+    expect(readRange.mock.calls.map(call => call.slice(0, 2))).toEqual([[0, 4_000]]);
     const middle = readerOf(SDK_LIMITS.mediaPrimeHeadBytes + 10);
     await primePlayback(middle.reader);
-    expect(middle.readRange.mock.calls).toEqual([
+    expect(middle.readRange.mock.calls.map(call => call.slice(0, 2))).toEqual([
       [0, SDK_LIMITS.mediaPrimeHeadBytes],
       [SDK_LIMITS.mediaPrimeHeadBytes, 10],
     ]);
@@ -242,5 +382,35 @@ describe("playback priming", () => {
     expect(isPlayableMedia({ name: "clip.MOV", contentType: "application/octet-stream" })).toBe(true);
     expect(isPlayableMedia({ name: "report.pdf", contentType: "application/pdf" })).toBe(false);
     expect(isPlayableMedia({ name: "file.bin", contentType: "" })).toBe(false);
+  });
+});
+
+describe("MP4 metadata hints", () => {
+  it.each(["normal", "extended", "small", "front", "invalid", "fragmented"])("bounds %s box offsets", async (kind) => {
+    const offset = kind === "extended" ? 5 * 2 ** 30 : kind === "small" ? 256 * 1024 : 4 * 2 ** 20;
+    const size = offset + 512 * 1024;
+    const bytes = new Uint8Array(64);
+    const view = new DataView(bytes.buffer);
+    view.setUint32(0, 16);
+    bytes.set(new TextEncoder().encode("ftyp"), 4);
+    bytes.set(new TextEncoder().encode(kind === "front" ? "moov" : kind === "fragmented" ? "moof" : "mdat"), 20);
+    view.setUint32(16, kind === "extended" ? 1 : kind === "invalid" ? size : offset - 16);
+    if (kind === "extended") view.setBigUint64(24, BigInt(offset - 16));
+    const raw = {
+      name: "film.mp4", contentType: "video/mp4", size,
+      readRange: vi.fn(async () => Uint8Array.of(0)),
+      readMediaBlock: vi.fn(async () => bytes),
+      readMetadataBlock: vi.fn(async (_start: number, length: number) => new Uint8Array(length)),
+      pipeTo: vi.fn(), close: vi.fn(), free: vi.fn(),
+    };
+    const reader = createPublicFileReader(raw, "");
+    await reader.primePlayback();
+    expect(raw.readMediaBlock).toHaveBeenCalledTimes(1);
+    expect(raw.readRange).not.toHaveBeenCalled();
+    const tail = SDK_LIMITS.mediaPrimeTailBytes;
+    const probes = kind === "small" ? [[size - 1, 1]] : [[size - tail, tail]];
+    if (kind === "normal" || kind === "extended" || kind === "small") probes.push([offset, 1]);
+    expect(raw.readMetadataBlock.mock.calls.map(call => call.slice(0, 2))).toEqual(probes);
+    reader.close();
   });
 });

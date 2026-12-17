@@ -37,6 +37,8 @@ connectButton.addEventListener("click", async () => {
     diskDownload?.abort();
     client?.close();
     const options: ClientOptions = {
+      // Use "expanded" to test higher WebRTC limits on a dedicated playback client.
+      playbackConnections: "standard",
       onProgress: ({ operation, message }) => write(`[${operation}] ${message}`),
     };
     const seed = bootstrap.value.trim();
@@ -176,7 +178,7 @@ streamButton.addEventListener("click", async () => {
   setBusy(streamButton, true);
   try {
     mediaSource?.close();
-    mediaSource = await client.createMediaSource(readTarget());
+    mediaSource = await client.createMediaSource(readTarget(), { primePlayback: true });
     media.src = mediaSource.url;
     media.hidden = false;
     write(`Streaming ${mediaSource.file.name}; use the native media controls to seek.`);

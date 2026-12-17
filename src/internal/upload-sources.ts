@@ -1,16 +1,17 @@
 import { AutonomiError } from "../errors.js";
+import { SDK_LIMITS } from "../limits.js";
 import type { PrivateFile, PublicFile } from "../types.js";
 import { throwIfAborted } from "./abort.js";
 import {
   chunksFromCore,
-  type CoreEncryptedFile, type CoreRecordBatch, type CoreRecordBatchResult,
+  type CoreEncryptedFile, type CoreRecordBatch, type CoreRecordBatchResult, type CoreRecordInfo,
 } from "./protocol.js";
 import type { Reporter } from "./progress.js";
-import { deleteStagedRecordRange } from "./record-store.js";
+import { deleteStagedRecordRange, deleteStagedSession } from "./record-store.js";
 import { getBindings } from "./runtime.js";
 import {
   loadStagedRecord, openStagingSession, requestPersistentStaging, stagingBudget,
-  type StagedWindow, type StagingSession, type WorkerWasmSource,
+  type StagedFile, type StagedWindow, type StagingSession, type WorkerWasmSource,
 } from "./staging.js";
 import type { RetainedUpload } from "./upload-recovery.js";
 import { unwrapWindowCheckpoint, type WindowPlacement } from "./window-checkpoint.js";
@@ -57,6 +58,77 @@ export interface UploadedFile {
   records: number;
   paymentMode: string;
   transactionHash?: string;
+}
+
+export interface BatchFile {
+  blob: Blob;
+  name: string;
+  contentType: string;
+  sessionId: string;
+  staged?: StagedWindow & { file: StagedFile };
+}
+
+export interface UploadedBatch extends Omit<UploadedFile, "file"> {
+  files: readonly (PublicFile | PrivateFile)[];
+}
+
+function stagedMetadata(file: StagedFile, dataMap?: Uint8Array): EncryptedFileMetadata {
+  return {
+    address: file.address, size: file.size, blake3: file.blake3, dataMapSize: file.data_map_size,
+    chunks: chunksFromCore(file.chunks), ...(dataMap ? { dataMap } : {}),
+  };
+}
+
+/** Stage whole inputs before asking Rust to quote their combined records. */
+export async function uploadFilesTogether(
+  state: RetainedUpload,
+  upload: RecordBatchUploader,
+  { report, signal, wasm }: WindowedUploadContext,
+): Promise<UploadedBatch> {
+  const records: CoreRecordInfo[] = [];
+  const positions: { sessionId: string; index: number }[] = [];
+  const privateUpload = state.visibility === "private";
+  const batch = state.batch!;
+  await requestPersistentStaging();
+  for (const input of batch) {
+    throwIfAborted(signal);
+    if (!input.staged) {
+      const { blob, name, contentType, sessionId } = input;
+      const session = openStagingSession({ blob, name, contentType, sessionId, skip: 0, withholdDataMap: privateUpload, wasm, report });
+      try {
+        const window = await session.next({ bytes: await stagingBudget() }, signal);
+        if (!window.file) {
+          throw new AutonomiError("UPLOAD_FAILED", "Insufficient browser storage for this batch. Free space or upload fewer files together.");
+        }
+        const file = window.file;
+        if (privateUpload && (!window.dataMap || window.records.some(record => record.address === file.address))) {
+          throw new Error("The staging worker must withhold the private DataMap");
+        }
+        input.staged = { ...window, file: window.file };
+      } finally {
+        session.close();
+        if (!input.staged) await deleteStagedSession(sessionId);
+      }
+    }
+    if (records.length + input.staged.records.length > SDK_LIMITS.maxUploadBatchRecords) {
+      throw new AutonomiError("INVALID_SOURCE", `Upload batches can contain at most ${SDK_LIMITS.maxUploadBatchRecords} staged records`);
+    }
+    for (const [index, record] of input.staged.records.entries()) {
+      records.push(record);
+      positions.push({ sessionId: input.sessionId, index });
+    }
+  }
+  throwIfAborted(signal);
+  const result = await upload({ records, total_records: records.length }, (index, _address, size) => {
+    const position = positions[index]!;
+    return loadStagedRecord(position.sessionId, position.index, size, signal);
+  });
+  const files = batch.map(input => {
+    const { file, dataMap } = input.staged!;
+    return fileDescriptor({ ...input, visibility: state.visibility }, result, stagedMetadata(file, dataMap));
+  });
+  return { files: Object.freeze(files), records: result.records, paymentMode: result.paymentMode,
+    ...(result.transactionHash ? { transactionHash: result.transactionHash } : {}) };
 }
 
 /**
@@ -142,11 +214,8 @@ export async function uploadFileInWindows(
       await deleteStagedRecordRange(cursor.sessionId, window.firstIndex, end);
       delete cursor.window;
       if (window.file) {
-        const { file } = window;
-        return uploadedFile(state, { ...result, paymentMode: cursor.usedMerkle ? "merkle" : result.paymentMode }, end, {
-          address: file.address, size: file.size, blake3: file.blake3, dataMapSize: file.data_map_size,
-          chunks: chunksFromCore(file.chunks), ...(window.dataMap ? { dataMap: window.dataMap } : {}),
-        });
+        return uploadedFile(state, { ...result, paymentMode: cursor.usedMerkle ? "merkle" : result.paymentMode },
+          end, stagedMetadata(window.file, window.dataMap));
       }
     }
   } finally {
@@ -178,17 +247,25 @@ interface EncryptedFileMetadata {
   dataMap?: Uint8Array;
 }
 
+function fileDescriptor(
+  state: Pick<RetainedUpload, "name" | "contentType" | "visibility">,
+  result: CoreRecordBatchResult,
+  { address, dataMap, ...metadata }: EncryptedFileMetadata,
+): PublicFile | PrivateFile {
+  const described = { ...metadata, name: state.name, contentType: state.contentType, replicas: result.replicas };
+  if (state.visibility === "public") return { ...described, address };
+  if (!dataMap) throw new Error("Self-encryption did not return the private DataMap");
+  return { ...described, dataMap: dataMap.slice() };
+}
+
 function uploadedFile(
   state: RetainedUpload,
   result: CoreRecordBatchResult,
   records: number,
-  { address, dataMap, ...metadata }: EncryptedFileMetadata,
+  metadata: EncryptedFileMetadata,
 ): UploadedFile {
-  const described = { ...metadata, name: state.name, contentType: state.contentType, replicas: result.replicas };
-  if (state.visibility === "private" && !dataMap) throw new Error("Self-encryption did not return the private DataMap");
   return {
-    // A private file is read through its DataMap; the address would only name an unstored record.
-    file: state.visibility === "private" ? { ...described, dataMap: dataMap!.slice() } : { ...described, address },
+    file: fileDescriptor(state, result, metadata),
     records,
     paymentMode: result.paymentMode,
     ...(result.transactionHash ? { transactionHash: result.transactionHash } : {}),

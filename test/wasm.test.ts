@@ -12,6 +12,7 @@ import { resumePointer } from "../src/pointers.js";
 describe("packaged Rust/WASM boundary", () => {
   it("ships the network client without standalone node clients or transport test seams", async () => {
     expect(wasmBindings.BrowserNetworkClient.prototype.connect).toBeTypeOf("function");
+    expect(wasmBindings.BrowserFileReader.prototype.readMetadataBlock).toBeTypeOf("function");
     const bytes = await readFile(new URL("../src/wasm/ant_core_bg.wasm", import.meta.url));
     const module = await WebAssembly.compile(bytes);
     const exports = [...Object.keys(wasmBindings), ...WebAssembly.Module.exports(module).map(value => value.name)];
@@ -110,7 +111,8 @@ it("ships provenance matching the bundled production WASM", async () => {
   const bytes = await readFile(new URL("../src/wasm/ant_core_bg.wasm", import.meta.url));
   expect(metadata.wasmSha256).toBe(createHash("sha256").update(bytes).digest("hex"));
   expect(metadata.revision).toMatch(/^[0-9a-f]{40}$/);
-  expect(metadata.features).toEqual(["browser-wasm"]);
+  expect(metadata.repository).toBe("https://gitlab.com/autonomi/ant-client");
+  expect(metadata.features).toEqual(["browser-wasm", "browser-staged-records"]);
   expect(metadata.defaultFeatures).toBe(false);
 });
 
@@ -119,6 +121,7 @@ it("accepts the reader options the SDK passes to the packaged core", async () =>
   const client = new (getBindings().BrowserNetworkClient)([{ multiaddr: endpoint("ab".repeat(32), 0xbb) }]);
   try {
     // The core parses options before any network request; a mismatched shape is a type error.
+    expect(client.uploadRecords).toBeTypeOf("function");
     await expect(client.openPublicFile("cd".repeat(32), undefined, true as never)).rejects.toThrow(/invalid type/);
     for (const options of [{ streaming: true }, { streaming: false }]) {
       await expect(client.openPublicFile("cd".repeat(32), undefined, options)).rejects.not.toThrow(/invalid type/);

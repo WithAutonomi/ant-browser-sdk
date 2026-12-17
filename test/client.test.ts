@@ -33,6 +33,7 @@ const state = vi.hoisted(() => ({
   },
   networks: [] as Array<{
     endpoints: unknown;
+    expanded: boolean;
     closed: boolean;
     freed: boolean;
     findClosest: ReturnType<typeof vi.fn>;
@@ -50,6 +51,7 @@ const state = vi.hoisted(() => ({
 vi.mock("../src/internal/runtime.js", () => {
   class NetworkClient {
     endpoints: unknown;
+    expanded: boolean;
     closed = false;
     freed = false;
     findClosest = vi.fn(async () => ({ nodes: [], queried: [], failures: [] }));
@@ -62,7 +64,8 @@ vi.mock("../src/internal/runtime.js", () => {
     getPointer = vi.fn();
     createPointer = vi.fn();
 
-    constructor(endpoints: unknown) {
+    constructor(endpoints: unknown, expanded = false) {
+      this.expanded = expanded;
       this.endpoints = endpoints;
       state.networks.push(this);
     }
@@ -153,6 +156,15 @@ afterEach(() => {
 });
 
 describe("AutonomiClient", () => {
+  it("only expands WebRTC connections for an explicitly selected client", async () => {
+    const client = await AutonomiClient.connect(endpoint, { playbackConnections: "expanded" });
+    expect(state.networks.at(-1)?.expanded).toBe(true);
+    const other = await AutonomiClient.connect(endpoint);
+    expect(state.networks.at(-1)?.expanded).toBe(false);
+    client.close();
+    other.close();
+  });
+
   it("closes a cancelled bootstrap immediately and frees it after the async call settles", async () => {
     let release!: () => void;
     state.connectWait = new Promise<void>(resolve => { release = resolve; });
@@ -1101,7 +1113,7 @@ describe("terminal operation events", () => {
     try {
       const source = await client.createMediaSource(file.address);
       await Promise.resolve();
-      expect(readRange.mock.calls).toEqual([
+      expect(readRange.mock.calls.map(call => call.slice(0, 2))).toEqual([
         [0, SDK_LIMITS.mediaPrimeHeadBytes],
         [50_000_000 - SDK_LIMITS.mediaPrimeTailBytes, SDK_LIMITS.mediaPrimeTailBytes],
       ]);
@@ -1152,7 +1164,7 @@ describe("terminal operation events", () => {
       opened({ size: 50_000_000, name: "movie.mp4", contentType: "video/mp4", readRange, close: vi.fn(), free: vi.fn() });
       await settle();
       // The head and tail are being read while the worker is still installing.
-      expect(readRange.mock.calls).toEqual([
+      expect(readRange.mock.calls.map(call => call.slice(0, 2))).toEqual([
         [0, SDK_LIMITS.mediaPrimeHeadBytes],
         [50_000_000 - SDK_LIMITS.mediaPrimeTailBytes, SDK_LIMITS.mediaPrimeTailBytes],
       ]);

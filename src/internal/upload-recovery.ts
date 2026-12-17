@@ -2,12 +2,14 @@ import { deleteStagedSession, deleteUploadCheckpoint } from "./record-store.js";
 import { AutonomiError } from "../errors.js";
 import type {
   MerklePaymentRequest, PaymentNetwork, PaymentReceipt, PaymentSettlement, PaymentSubmission, PendingPayment, PrivateFile, PublicFile,
-  UploadPayment, UploadRecovery, UploadResult, UploadVisibility, VerifiedStorageQuote,
+  UploadBatchResult, UploadPayment, UploadRecovery, UploadResult, UploadVisibility, VerifiedStorageQuote,
 } from "../types.js";
 import { newStagingSessionId } from "./staging.js";
 import { snapshot } from "./snapshot.js";
 import { abortable, isAbort } from "./abort.js";
-import type { StagingCursor, UploadedFile } from "./upload-sources.js";
+import type { BatchFile, StagingCursor, UploadedBatch, UploadedFile } from "./upload-sources.js";
+
+export type AnyUploadResult = UploadResult<PublicFile | PrivateFile> | UploadBatchResult<PublicFile | PrivateFile>;
 
 export interface RetainedUpload {
   paymentMode?: "auto" | "single" | "merkle";
@@ -24,11 +26,12 @@ export interface RetainedUpload {
   /** A File or Blob is re-read per attempt; only its current window stays staged. */
   blob?: Blob;
   cursor?: StagingCursor;
+  batch?: BatchFile[];
   payments: UploadPayment[];
   paymentTasks: Promise<unknown>[];
   submissions: TrackedPayment[];
   work?: Promise<unknown>;
-  result?: UploadResult<PublicFile | PrivateFile>;
+  result?: AnyUploadResult;
   status: UploadRecovery["status"];
   settled: Promise<void>;
 }
@@ -36,14 +39,16 @@ const states = new WeakMap<UploadRecovery, RetainedUpload>();
 
 export function retainUpload(
   network: PaymentNetwork,
-  input: { name: string; contentType: string; visibility: UploadVisibility } & ({ bytes: Uint8Array } | { blob: Blob }),
+  input: { name: string; contentType: string; visibility: UploadVisibility } & ({ bytes: Uint8Array } | { blob: Blob } | { batch: BatchFile[] }),
   id: string,
 ): RetainedUpload {
   const { name, contentType, visibility } = input;
-  const size = "blob" in input ? input.blob.size : input.bytes.byteLength;
+  const size = "batch" in input ? input.batch.reduce((total, file) => total + file.blob.size, 0)
+    : "blob" in input ? input.blob.size : input.bytes.byteLength;
   let discarding: Promise<void> | undefined;
   const handle: UploadRecovery = Object.freeze({
     id, name, size, contentType, visibility,
+    ...("batch" in input ? { fileCount: input.batch.length } : {}),
     get status() { return state.status; },
     get payments() { return Object.freeze([...state.payments]); },
     get pendingPayments() { return Object.freeze(state.submissions.filter(({ handle }) => handle.status === "pending").map(({ handle }) => handle)); },
@@ -164,13 +169,16 @@ export function uploadSettlement(handle: UploadRecovery): Promise<void> {
   return retainedUpload(handle).settled;
 }
 
-export function claimUpload(handle: UploadRecovery, network: PaymentNetwork): RetainedUpload {
+export function claimUpload(handle: UploadRecovery, network: PaymentNetwork, batch = false): RetainedUpload {
   const state = retainedUpload(handle);
   if (state.status === "completed" || state.status === "discarded") {
     throw new AutonomiError("INVALID_SOURCE", `Upload recovery is ${state.status}`);
   }
   if (state.status !== "ready") {
     throw new AutonomiError("UPLOAD_IN_PROGRESS", `Upload recovery is ${state.status}`);
+  }
+  if (Boolean(state.batch) !== batch) {
+    throw new AutonomiError("INVALID_SOURCE", state.batch ? "Use resumeUploadBatch() for this batch" : "Use resumeUpload() for this file");
   }
   if (!sameNetwork(state.network, network)) {
     throw new AutonomiError("INVALID_SOURCE", "Resume on the original payment network and contracts");
@@ -194,7 +202,11 @@ export async function releaseUpload(
   status: "completed" | "discarded",
 ): Promise<void> {
   if (state.cursor) await deleteStagedSession(state.cursor.sessionId);
+  if (state.batch) {
+    for (const file of state.batch) await deleteStagedSession(file.sessionId);
+  }
   if (state.checkpointStoredLocally) await deleteUploadCheckpoint(state.handle.id);
+  delete state.batch;
   delete state.cursor;
   delete state.blob;
   delete state.bytes;
@@ -255,11 +267,11 @@ export function paidReceipt(
   return undefined;
 }
 
-export function uploadResult(state: RetainedUpload, uploaded: UploadedFile): UploadResult<PublicFile | PrivateFile> {
+export function uploadResult(state: RetainedUpload, uploaded: UploadedFile | UploadedBatch): AnyUploadResult {
   const last = state.payments.at(-1)?.receipt.transactionHash;
   const transactionHash = uploaded.transactionHash ?? last;
   return {
-    file: uploaded.file,
+    ...("files" in uploaded ? { files: uploaded.files } : { file: uploaded.file }),
     records: uploaded.records,
     paymentMode: uploaded.paymentMode === "merkle" ? "merkle" : "single",
     ...(transactionHash ? { transactionHash } : {}),

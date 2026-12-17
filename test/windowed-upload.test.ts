@@ -116,6 +116,127 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+describe("multi-file payment batches", () => {
+  const inputs = [new File(["first"], "first.txt", { type: "text/plain" }), new Uint8Array([5, 6, 7])];
+
+  it("submits all files to Rust once, with ordered results and one payment history", async () => {
+    const payment = wallet();
+    const value = await client(payment);
+    mocks.budget.mockResolvedValue(100);
+    mocks.upload.mockImplementationOnce(async (batch: Batch, network, load: Load, pay: Pay, _report, checkpoint, save: Save, mode) => {
+      expect(mode).toBe("auto");
+      expect(checkpoint).toBeUndefined();
+      expect(batch.total_records).toBe(10);
+      for (const [index, record] of batch.records.entries()) {
+        expect(await load(index, record.address, record.size)).toEqual(encrypted[index % RECORD_COUNT]!.content);
+      }
+      await save("combined");
+      await pay(network, windowQuotes(0));
+      return batchResult(batch);
+    });
+    const onCheckpoint = vi.fn();
+    const result = await value.uploadBatch(inputs, { onCheckpoint });
+    expect(result.files.map(file => file.name)).toEqual(["first.txt", "public-file-2.bin"]);
+    expect(result.files[0]?.contentType).toBe("text/plain");
+    expect(result.files.every(file => file.address === dataMap.address)).toBe(true);
+    expect(result.payments).toHaveLength(1);
+    expect(result.storageCostAtto).toBe("42");
+    expect(onCheckpoint).toHaveBeenCalledWith("combined");
+    expect(mocks.upload).toHaveBeenCalledTimes(1);
+    expect(payment.pay).toHaveBeenCalledTimes(1);
+    for (const file of opened) await expect(getStagedRecord(file.sessionId, 0)).rejects.toThrow("is missing");
+  });
+
+  it("withholds every private DataMap and resumes one checkpoint without restaging or repaying", async () => {
+    const payment = wallet();
+    const value = await client(payment);
+    mocks.budget.mockResolvedValue(100);
+    mocks.upload.mockImplementationOnce(async (batch: Batch, network, _load, pay: Pay, _report, _checkpoint, save: Save) => {
+      expect(batch.records).toHaveLength(8);
+      expect(batch.records.some(record => record.address === dataMap.address)).toBe(false);
+      await pay(network, windowQuotes(0));
+      await save("confirmed");
+      throw new Error("storage interrupted");
+    });
+    await expect(value.uploadBatch(inputs, { visibility: "private" })).rejects.toThrow(/storage interrupted/);
+    const recovery = value.pendingUploads[0]!;
+    expect(recovery.fileCount).toBe(2);
+    await expect(value.resumeUpload(recovery)).rejects.toMatchObject({ code: "INVALID_SOURCE" });
+    for (const file of opened) {
+      expect(file.withholdDataMap).toBe(true);
+      await expect(getStagedRecord(file.sessionId, 4)).rejects.toThrow("is missing");
+    }
+    mocks.upload.mockImplementationOnce(async (batch: Batch, _network, _load, _pay, _report, checkpoint) => {
+      expect(checkpoint).toBe("confirmed");
+      return batchResult(batch);
+    });
+    const result = await value.resumeUploadBatch(recovery);
+    expect(result.files).toHaveLength(2);
+    for (const file of result.files) {
+      expect(file).toMatchObject({ dataMap: dataMap.content });
+      expect(file).not.toHaveProperty("address");
+    }
+    expect(value.files).toHaveLength(0);
+    expect(payment.pay).toHaveBeenCalledTimes(1);
+    expect(opened).toHaveLength(2);
+    expect(value.pendingUploads).toHaveLength(0);
+    for (const file of opened) await expect(getStagedRecord(file.sessionId, 0)).rejects.toThrow("is missing");
+  });
+
+  it("stops before payment on invalid inputs or inadequate storage and discards all sessions", async () => {
+    const value = await client();
+    await expect(value.uploadBatch([])).rejects.toMatchObject({ code: "INVALID_SOURCE" });
+    await expect(value.uploadBatch(Array(4097).fill(inputs[0]))).rejects.toMatchObject({ code: "INVALID_SOURCE" });
+    await expect(value.uploadBatch([...inputs, new Blob()])).rejects.toMatchObject({ code: "INVALID_SOURCE" });
+    expect(opened).toHaveLength(0);
+    mocks.budget.mockResolvedValueOnce(100);
+    await expect(value.uploadBatch(inputs)).rejects.toThrow(/Insufficient browser storage/);
+    expect(mocks.upload).not.toHaveBeenCalled();
+    await expect(getStagedRecord(opened[1]!.sessionId, 0)).rejects.toThrow("is missing");
+    await value.pendingUploads[0]!.discard();
+    for (const file of opened) await expect(getStagedRecord(file.sessionId, 0)).rejects.toThrow("is missing");
+  });
+
+  it("aborts between files, retaining the completed session until discard", async () => {
+    const value = await client();
+    const controller = new AbortController();
+    const stage = mocks.stage.getMockImplementation()!;
+    mocks.stage.mockImplementationOnce((options: StagingSessionOptions) => {
+      const session = stage(options);
+      return {
+        ...session,
+        async next(limit: WindowLimit) {
+          const window = await session.next(limit);
+          controller.abort();
+          return window;
+        },
+      };
+    });
+    mocks.budget.mockResolvedValue(100);
+    await expect(value.uploadBatch(inputs, { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
+    expect(mocks.upload).not.toHaveBeenCalled();
+    expect(opened).toHaveLength(1);
+    await value.pendingUploads[0]!.discard();
+    await expect(getStagedRecord(opened[0]!.sessionId, 0)).rejects.toThrow("is missing");
+  });
+
+  it("recreates one batch from a persisted checkpoint and snapshots byte inputs before staging", async () => {
+    const value = await client();
+    mocks.budget.mockResolvedValue(100);
+    const bytes = Uint8Array.of(1, 2, 3);
+    mocks.upload.mockImplementationOnce(async (batch: Batch, _network, _load, _pay, _report, checkpoint, _save, mode) => {
+      expect(checkpoint).toBe("stored-batch");
+      expect(mode).toBe("merkle");
+      return batchResult(batch, mode);
+    });
+    const upload = value.uploadBatch([bytes, new Blob(["abc"])], { checkpoint: "stored-batch", paymentMode: "merkle" });
+    bytes.fill(0);
+    await expect(upload).resolves.toMatchObject({ paymentMode: "merkle", records: 10 });
+    expect(new Uint8Array(await opened[0]!.blob.arrayBuffer())).toEqual(Uint8Array.of(1, 2, 3));
+    expect(mocks.upload).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("windowed File and Blob uploads", () => {
   it("uploads a file larger than the staging budget as consecutive paid windows", async () => {
     const payment = wallet();

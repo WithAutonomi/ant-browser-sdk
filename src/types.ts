@@ -252,6 +252,11 @@ export type WasmSource =
   | WebAssembly.Module;
 
 export interface ClientOptions {
+  /**
+   * Defaults to "standard". "expanded" raises the WebRTC pool and playback
+   * dial ceilings for this client. Higher limits can increase contention.
+   */
+  playbackConnections?: "standard" | "expanded";
   payment?: PaymentProvider;
   /** Reject authenticated metadata unless its chain and both contracts match this identity. */
   expectedPaymentNetwork?: PaymentNetwork;
@@ -305,6 +310,13 @@ export interface UploadOptions extends OperationOptions {
   payment?: PaymentProvider;
 }
 
+/**
+ * A batch shares visibility, a payment plan and one checkpoint across all inputs.
+ * Use File inputs to specify names. To replay a checkpoint after a page reload,
+ * supply the same ordered inputs, network, visibility and payment mode.
+ */
+export type UploadBatchOptions = Omit<UploadOptions, "name" | "contentType">;
+
 export interface ResumeUploadOptions extends OperationOptions {
   /** Replace the persistence callback for subsequent Rust checkpoints. */
   onCheckpoint?: (checkpoint: string) => void | Promise<void>;
@@ -322,6 +334,8 @@ export interface UploadPayment {
 
 /** Page-owned retry state. It survives client.close(), but not a page reload. */
 export interface UploadRecovery {
+  /** Present for an uploadBatch call. Use resumeUploadBatch for these recoveries. */
+  readonly fileCount?: number;
   /** The initial upload's progress operationId. Resumed attempts receive new IDs. */
   readonly id: string;
   readonly name: string;
@@ -350,6 +364,12 @@ export interface UploadResult<F extends PublicFile | PrivateFile = PublicFile> {
   records: number;
   /** Mode the native coordinator used, like native `payment_mode_used`: `merkle` once any record was paid through a Merkle batch. */
   paymentMode: "single" | "merkle";
+}
+
+/** Payment history covers the whole batch. Files follow the order of the inputs. */
+export interface UploadBatchResult<F extends PublicFile | PrivateFile = PublicFile> extends Omit<UploadResult<F>, "file"> {
+  /** One descriptor per input in its original position, even for duplicates. */
+  readonly files: readonly F[];
 }
 
 export interface DownloadOptions extends OperationOptions {
@@ -445,9 +465,9 @@ export interface MediaOptions extends OperationOptions {
   /** Defaults to `/`; change only when both the page and stream URL share a narrower scope. */
   scope?: string;
   /**
-   * Read the start and the end of the file as soon as the media source exists,
-   * so a player's first requests are served from the reader's cache. Defaults
-   * to true for audio and video content types and common media extensions.
+   * Start best-effort header and index probes when the reader opens.
+   * Automatic for audio and video MIME types and common media extensions.
+   * Set false to skip the probes or true to force them for other files.
    */
   primePlayback?: boolean;
 }

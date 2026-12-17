@@ -181,3 +181,78 @@ responses `nosniff` and sandboxed, since their type comes from the file's
 metadata. No core or wire change. Evidence is in the
 [2026-10-22 audit](../audits/2026-10-22-media-first-frame.md) and the
 [2026-10-26 comparison with try.autonomi.com](../audits/2026-10-26-sdk-vs-try-streaming.md).
+
+## 2026-12-15 playback reads
+
+Allow a player to opt into a short block at the next plaintext boundary.
+The validated DataMap index supplies the length. The worker advertises
+`allowShortBlock` and advances by the returned count, rejecting empty and
+oversized replies. Older workers and callers of `read()` keep exact ranges.
+This lets the player use the bytes already available when the next chunk
+is slow. It can cost one additional worker round trip per boundary.
+
+Retain the header and tail probes. After an interior jump, stop extending
+the old window and overlap the next chunk with the requested one. Only
+sequential reads open the normal window. This may spend one speculative
+fetch on a seek the user immediately abandons. The existing caps on
+speculation, cached bytes and connections remain in effect.
+
+The core prioritises plausible holders among authenticated discovery
+candidates for awaited media and scales concurrent preconnects with its GET
+budget. Discovery and verification still run to completion. The choice
+avoids a second scheduling policy in JavaScript. Evaluate startup, post-seek
+interruptions and ordinary downloads separately before release.
+
+See the [playback validation](../audits/2026-12-15-browser-playback.md) for
+the two-video results and limits of the comparison.
+
+### Streaming policy shared with native readers
+
+The SDK owns the lifecycle of identical in-flight pulls, separating exact
+and short responses. Waiters receive independent buffers. Only the last
+cancellation aborts the raw pull. Calls settling after cancellation cannot
+remove replacement work or free an active WASM reader. No completed bytes
+are retained by the wrapper.
+
+Custom players and the service worker use the same `primePlayback` helper.
+The page starts bounded head and tail reads together. For MP4 the head
+can indicate where a large trailing index begins. The parser inspects at
+most 64 top-level headers, checks extended lengths against file bounds,
+stops on an early moov and requests at most one extra byte after mdat.
+A misplaced hint costs a record fetch. No MP4 parsing is required in Rust.
+
+The shared core plans sequential reads and seeks, selects likely connected
+holders and adapts the delay for a second GET. Racing can increase duplicate
+traffic. The policy is scoped to playback. Expanding WebRTC connection
+limits is an independent per-client option, disabled by default. It affects
+only the browser transport. The SDK opens no connections to future holders.
+
+### Cancelling superseded media requests
+
+The service worker asks the owning page for one block at a time. Each
+request already transfers a private message port. A worker that advertises
+cancellation sends a cancel message on that port if the response stream is
+cancelled, the request aborts or its deadline expires. The bridge withdraws
+that waiter through the reader's abort signal and closes the port. A second
+request for the same bytes has its own port and can still complete. A worker
+or page without this capability continues to use the original reply path.
+
+This avoids a page-wide request registry and prevents a late cancellation
+from affecting a subsequent seek to the same offset. A browser can discard
+a stream without notifying the worker. The block deadline still applies,
+and any traffic the transport has already dispatched may finish. The core
+keeps active readers, prioritises the tail probe over a wider startup window
+and retires unclaimed speculative reads on a seek.
+
+### Explicit metadata reads (2026-12-16)
+
+The header establishes a playback position. The tail, its last byte when
+a block ends early, and the optional MP4 index hint use `readMetadataBlock`.
+These requests can span different records or start next to a playback pull.
+Guessing intent from a final record cannot distinguish a real seek into
+that record from a probe, and fails when the tail starts one record earlier.
+
+Identical in-flight requests share an SDK operation only within the same
+kind of read. The core can still share a record fetch between playback,
+metadata and exact ranges. It owns scheduling and cancellation. The SDK
+retains no completed data and makes no assumptions about record sizes.

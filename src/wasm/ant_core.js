@@ -149,14 +149,39 @@ export class BrowserFileReader {
         return ret;
     }
     /**
+     * Return up to the requested number of bytes, stopping at the first
+     * record boundary. The caller advances by the returned length.
+     * @param {number} start
+     * @param {number} length
+     * @param {AbortSignal | null} [signal]
+     * @returns {Promise<Uint8Array>}
+     */
+    readMediaBlock(start, length, signal) {
+        const ret = wasm.browserfilereader_readMediaBlock(this.__wbg_ptr, start, length, isLikeNone(signal) ? 0 : addToExternrefTable0(signal));
+        return ret;
+    }
+    /**
+     * Like readMediaBlock, but leaves the playback cursor and its
+     * read-ahead plan intact. Use for independent metadata at any offset.
+     * @param {number} start
+     * @param {number} length
+     * @param {AbortSignal | null} [signal]
+     * @returns {Promise<Uint8Array>}
+     */
+    readMetadataBlock(start, length, signal) {
+        const ret = wasm.browserfilereader_readMetadataBlock(this.__wbg_ptr, start, length, isLikeNone(signal) ? 0 : addToExternrefTable0(signal));
+        return ret;
+    }
+    /**
      * Read up to 4 MiB. Positions above 4 GiB are supported without truncation.
      * Fractions, negatives, and integers not exactly representable in JS fail.
      * @param {number} start
      * @param {number} length
+     * @param {AbortSignal | null} [signal]
      * @returns {Promise<Uint8Array>}
      */
-    readRange(start, length) {
-        const ret = wasm.browserfilereader_readRange(this.__wbg_ptr, start, length);
+    readRange(start, length, signal) {
+        const ret = wasm.browserfilereader_readRange(this.__wbg_ptr, start, length, isLikeNone(signal) ? 0 : addToExternrefTable0(signal));
         return ret;
     }
     /**
@@ -383,9 +408,10 @@ export class BrowserNetworkClient {
     /**
      * Construct a reusable client around stable WebRTC Direct seed addresses.
      * @param {any} endpoints
+     * @param {boolean | null} [expanded_connections]
      */
-    constructor(endpoints) {
-        const ret = wasm.browsernetworkclient_new(endpoints);
+    constructor(endpoints, expanded_connections) {
+        const ret = wasm.browsernetworkclient_new(endpoints, isLikeNone(expanded_connections) ? 0xFFFFFF : expanded_connections ? 1 : 0);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -571,6 +597,11 @@ export class BrowserNetworkClient {
      * checkpoint scope; the shared coordinator selects single-node or Merkle
      * payment for it exactly as for a complete file. Records are loaded
      * lazily and verified against their addresses on every load.
+     *
+     * Each record is stored exactly as loaded, so pass only the encrypted
+     * records a file's self-encryption produced (`BrowserFileEncryptor`).
+     * Other bytes would sit in plain form on the nodes that hold them.
+     * Exported only with the `browser-staged-records` feature.
      * @param {any} batch
      * @param {any} payment_network
      * @param {Function} load_record
@@ -1556,32 +1587,32 @@ function __wbg_get_imports() {
             return ret;
         },
         __wbindgen_cast_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1160, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1176, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke___wasm_bindgen_75c5b43bb1a48c51___JsValue__core_608f92abc48d28da___result__Result_____wasm_bindgen_75c5b43bb1a48c51___JsError___true_);
             return ret;
         },
         __wbindgen_cast_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 413, ret: NamedExternref("Promise<any>"), inner_ret: Some(NamedExternref("Promise<any>")) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 610, ret: NamedExternref("Promise<any>"), inner_ret: Some(NamedExternref("Promise<any>")) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke___wasm_bindgen_75c5b43bb1a48c51___JsValue__js_sys_2246999dfd1b0ec1___Promise__true_);
             return ret;
         },
         __wbindgen_cast_0000000000000003: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 415, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 612, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke___web_sys_cf41ac41ed313200___features__gen_MessageEvent__MessageEvent______true_);
             return ret;
         },
         __wbindgen_cast_0000000000000004: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("MessageEvent")], shim_idx: 415, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("MessageEvent")], shim_idx: 612, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke___web_sys_cf41ac41ed313200___features__gen_MessageEvent__MessageEvent______true__3);
             return ret;
         },
         __wbindgen_cast_0000000000000005: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 815, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 832, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke_______true_);
             return ret;
         },
         __wbindgen_cast_0000000000000006: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 824, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 841, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_75c5b43bb1a48c51___convert__closures_____invoke_______true__1_);
             return ret;
         },

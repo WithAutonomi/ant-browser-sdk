@@ -2,11 +2,10 @@ import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isOnMain, releaseBranch, releaseRepository as repository } from "./ant-client-source.mjs";
 
 // Release gate: the bundled WASM must be a clean build of a commit on ant-client main.
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const repository = "https://github.com/WithAutonomi/ant-client";
-const releaseBranch = "main";
 
 const source = JSON.parse(await readFile(resolve(root, "src/wasm/source.json"), "utf8"));
 const wasm = await readFile(resolve(root, "src/wasm/ant_core_bg.wasm"));
@@ -35,28 +34,19 @@ for (const [file, key] of [
   }
 }
 if (source.repository !== repository) {
-  failures.push(`The WASM was built from ${source.repository}, not ${repository}.`);
+  failures.push(`Release builds require WASM from ${repository}.`);
 }
 if (source.dirty !== false) {
   failures.push("The WASM was built from a checkout with uncommitted changes.");
 }
 
-// compare/<revision>...main reports "ahead" or "identical" only when the revision is on main.
-const response = await fetch(`https://api.github.com/repos/WithAutonomi/ant-client/compare/${source.revision}...${releaseBranch}`, {
-  headers: {
-    accept: "application/vnd.github+json",
-    ...(process.env.GITHUB_TOKEN ? { authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}),
-  },
-});
-if (response.status === 404) {
-  failures.push(`ant-client has no commit ${source.revision}.`);
-} else if (!response.ok) {
-  throw new Error(`GitHub compare failed with HTTP ${response.status}: ${await response.text()}`);
-} else {
-  const { status } = await response.json();
-  if (status !== "ahead" && status !== "identical") {
-    failures.push(`ant-client ${source.revision} is not on ${releaseBranch} (compare status: ${status}).`);
-  }
+if (typeof source.revision !== "string" || !/^[0-9a-f]{40}$/u.test(source.revision)) {
+  failures.push("The ant-client revision must be a full Git commit hash.");
+}
+
+// Local and incomplete builds fail before any remote lookup.
+if (failures.length === 0 && !isOnMain(`${repository}.git`, source.revision)) {
+  failures.push(`ant-client ${source.revision} is not on ${repository} ${releaseBranch}.`);
 }
 
 if (failures.length > 0) {

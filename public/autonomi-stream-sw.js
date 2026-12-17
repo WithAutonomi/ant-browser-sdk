@@ -74,29 +74,39 @@ async function handleStreamRequest(event, url) {
   }
 
   let offset = start;
+  const playback = new AbortController();
   const body = new ReadableStream({
+    cancel() {
+      playback.abort();
+    },
     async pull(controller) {
       if (offset > end) {
         controller.close();
         return;
       }
       const length = Math.min(STREAM_BLOCK_BYTES, end - offset + 1);
+      const cancel = () => playback.abort();
+      if (event.request.signal.aborted) cancel();
+      event.request.signal.addEventListener("abort", cancel, { once: true });
       try {
         const bytes = await requestRangeFromPage(
           event.clientId,
           sessionId,
           offset,
           length,
+          playback.signal,
         );
-        if (bytes.byteLength !== length) {
+        if (bytes.byteLength === 0 || bytes.byteLength > length) {
           throw new Error(
-            `range reader returned ${bytes.byteLength} bytes, expected ${length}`,
+            `range reader returned ${bytes.byteLength} bytes, expected 1 to ${length}`,
           );
         }
         controller.enqueue(bytes);
         offset += bytes.byteLength;
       } catch (error) {
         controller.error(error);
+      } finally {
+        event.request.signal.removeEventListener("abort", cancel);
       }
     },
   });
@@ -124,7 +134,7 @@ function parseRange(header, size) {
   return { start, end, partial: true };
 }
 
-async function requestRangeFromPage(clientId, sessionId, start, length) {
+async function requestRangeFromPage(clientId, sessionId, start, length, signal) {
   let client = clientId ? await self.clients.get(clientId) : undefined;
   if (!client) {
     const candidates = await self.clients.matchAll({
@@ -135,19 +145,28 @@ async function requestRangeFromPage(clientId, sessionId, start, length) {
   }
   if (!client) throw new Error("No browser page is available to serve the file range");
 
+  if (signal.aborted) throw signal.reason;
   return new Promise((resolve, reject) => {
     const channel = new MessageChannel();
-    const fail = (error) => {
+    const finish = () => {
+      signal.removeEventListener("abort", cancel);
       clearTimeout(timeout);
       channel.port1.close();
+    };
+    // Reply on this block's private port, so another player or a newer
+    // request for the same offset cannot be cancelled by mistake.
+    const fail = (error) => {
+      channel.port1.postMessage({ type: "cancel" });
+      finish();
       reject(error);
     };
+    const cancel = () => fail(signal.reason);
+    signal.addEventListener("abort", cancel, { once: true });
     const timeout = setTimeout(() => {
       fail(new Error("Autonomi file range request timed out"));
     }, RANGE_REQUEST_TIMEOUT_MS);
     channel.port1.onmessage = (event) => {
-      clearTimeout(timeout);
-      channel.port1.close();
+      finish();
       if (!event.data?.ok) {
         reject(new Error(event.data?.error || "Autonomi file range request failed"));
         return;
@@ -160,7 +179,7 @@ async function requestRangeFromPage(clientId, sessionId, start, length) {
     channel.port1.start();
     try {
       client.postMessage(
-        { type: "autonomi-file-range", sessionId, start, length },
+        { type: "autonomi-file-range", sessionId, start, length, allowShortBlock: true, cancellable: true },
         [channel.port2],
       );
     } catch (error) {

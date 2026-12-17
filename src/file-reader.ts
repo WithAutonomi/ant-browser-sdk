@@ -1,11 +1,19 @@
 import { AutonomiError, wrapError } from "./errors.js";
 import { abortable, abortReason, isAbort, throwIfAborted } from "./internal/abort.js";
+import { primePlayback } from "./internal/media.js";
 import type { RawFileReader } from "./internal/runtime.js";
 import type { PipeOptions, PipeResult, ReadOptions, StreamOptions } from "./types.js";
 import { SDK_LIMITS } from "./limits.js";
 
 /** @internal Only the SDK may wrap a WASM reader. Not exported by the package. */
 export let createPublicFileReader: (raw: RawFileReader, address: string) => PublicFileReader;
+
+interface PendingRead {
+  controller: AbortController;
+  operation: Promise<Uint8Array>;
+  waiters: number;
+  shared: boolean;
+}
 
 /** Bounded random-access reader backed by direct WebRTC record fetches. */
 export class PublicFileReader {
@@ -16,9 +24,10 @@ export class PublicFileReader {
   readonly contentType: string;
 
   #raw: RawFileReader;
-  #closed = false;
+  #closeReason?: DOMException;
   #active = 0;
   #freed = false;
+  #pending = new Map<string, PendingRead>();
   #pipes = new Set<AbortController>();
 
   private constructor(raw: RawFileReader, address: string) {
@@ -34,7 +43,7 @@ export class PublicFileReader {
   }
 
   get closed(): boolean {
-    return this.#closed;
+    return this.#closeReason !== undefined;
   }
 
   /** Read one plaintext range. Reads past end-of-file are truncated. */
@@ -43,8 +52,40 @@ export class PublicFileReader {
     length: number,
     options: ReadOptions = {},
   ): Promise<Uint8Array> {
+    return this.#read(start, length, options, "range");
+  }
+
+  /**
+   * Read up to limit bytes for playback. The core can end the block early at
+   * a plaintext record boundary. Advance by the returned byte length. An empty
+   * result means EOF or a zero limit. Ordinary read() keeps exact ranges.
+   */
+  async readMediaBlock(start: number, limit: number, options: ReadOptions = {}): Promise<Uint8Array> {
+    return this.#read(start, limit, options, "media");
+  }
+
+  /**
+   * Read a bounded metadata block without advancing playback. Like
+   * readMediaBlock(), this can stop at the first record boundary.
+   */
+  async readMetadataBlock(start: number, limit: number, options: ReadOptions = {}): Promise<Uint8Array> {
+    return this.#read(start, limit, options, "metadata");
+  }
+
+  /** Best-effort header and index reads for a custom player. No bytes are retained by the SDK. */
+  async primePlayback(options: ReadOptions = {}): Promise<void> {
     this.#assertOpen();
-    throwIfAborted(options.signal);
+    const signal = options.signal;
+    throwIfAborted(signal);
+    await primePlayback(this, signal ? { signal } : {});
+    throwIfAborted(signal);
+    if (this.#closeReason) throw this.#closeReason;
+  }
+
+  async #read(start: number, length: number, options: ReadOptions, kind: "range" | "media" | "metadata"): Promise<Uint8Array> {
+    this.#assertOpen();
+    const signal = options.signal;
+    throwIfAborted(signal);
     if (!Number.isSafeInteger(start) || start < 0) {
       throw new AutonomiError("OPEN_FILE_FAILED", "Range start must be a non-negative integer");
     }
@@ -54,10 +95,41 @@ export class PublicFileReader {
         `Range length must be an integer from 0 through ${SDK_LIMITS.maxRangeBytes}`,
       );
     }
+    // Equal byte ranges can have different lengths and scheduling effects.
+    // Share only unsettled calls of the same kind.
+    const key = `${kind}:${start}+${length}`;
+    let pending = this.#pending.get(key);
+    if (!pending) {
+      const controller = new AbortController();
+      const operation = this.#call(() => {
+        if (kind === "metadata" && this.#raw.readMetadataBlock) {
+          return this.#raw.readMetadataBlock(start, length, controller.signal);
+        }
+        if (kind !== "range" && this.#raw.readMediaBlock) {
+          return this.#raw.readMediaBlock(start, length, controller.signal);
+        }
+        return this.#raw.readRange(start, length, controller.signal);
+      }).finally(() => {
+        if (this.#pending.get(key)?.controller === controller) this.#pending.delete(key);
+      });
+      pending = { operation, controller, waiters: 0, shared: false };
+      this.#pending.set(key, pending);
+    } else {
+      pending.shared = true;
+    }
+    const current = pending;
+    current.waiters++;
     try {
-      return await abortable(this.#call(() => this.#raw.readRange(start, length)), options.signal);
+      const bytes = await abortable(current.operation, signal, (reason) => {
+        if (--current.waiters === 0) {
+          if (this.#pending.get(key) === current) this.#pending.delete(key);
+          current.controller.abort(reason);
+        }
+      });
+      // A caller may transfer its buffer to a worker immediately.
+      return current.shared ? bytes.slice() : bytes;
     } catch (error) {
-      if (isAbort(error, options.signal)) throw error;
+      if (isAbort(error, signal)) throw error;
       throw wrapError("OPEN_FILE_FAILED", "Could not read the public file range", error);
     }
   }
@@ -96,7 +168,8 @@ export class PublicFileReader {
   /** Stream a sequential plaintext range while keeping memory use bounded. */
   stream(options: StreamOptions = {}): ReadableStream<Uint8Array> {
     this.#assertOpen();
-    throwIfAborted(options.signal);
+    const signal = options.signal;
+    throwIfAborted(signal);
     const start = options.start ?? 0;
     const end = options.end ?? this.size;
     const chunkSize = options.chunkSize ?? SDK_LIMITS.defaultStreamChunkBytes;
@@ -119,23 +192,25 @@ export class PublicFileReader {
       );
     }
 
+    const pulls = new AbortController();
     let offset = start;
     let aborted = false;
     let removeAbortListener = (): void => {};
     return new ReadableStream<Uint8Array>({
       start: (controller) => {
-        if (!options.signal) return;
+        if (!signal) return;
         const abort = (): void => {
           aborted = true;
           removeAbortListener();
-          controller.error(abortReason(options.signal!));
+          pulls.abort(abortReason(signal));
+          controller.error(abortReason(signal));
         };
-        options.signal.addEventListener("abort", abort, { once: true });
-        removeAbortListener = () => options.signal?.removeEventListener("abort", abort);
+        signal.addEventListener("abort", abort, { once: true });
+        removeAbortListener = () => signal.removeEventListener("abort", abort);
       },
       pull: async (controller) => {
         if (aborted) return;
-        if (this.#closed) {
+        if (this.#closeReason) {
           removeAbortListener();
           controller.error(new AutonomiError("CLIENT_CLOSED", "Public file reader is closed"));
           return;
@@ -149,7 +224,7 @@ export class PublicFileReader {
           const bytes = await this.read(
             offset,
             Math.min(chunkSize, end - offset),
-            options,
+            { signal: pulls.signal },
           );
           if (aborted) return;
           if (bytes.byteLength === 0) {
@@ -164,16 +239,24 @@ export class PublicFileReader {
           if (!aborted) controller.error(error);
         }
       },
-      cancel: () => { aborted = true; removeAbortListener(); },
+      cancel: (reason) => {
+        aborted = true;
+        pulls.abort(reason);
+        removeAbortListener();
+      },
     });
   }
 
   /** Release range caches. The reader cannot be reused after this call. */
   close(): void {
-    if (this.#closed) return;
-    this.#closed = true;
+    if (this.#closeReason) return;
+    this.#closeReason = new DOMException("The file reader was closed", "AbortError");
+    for (const { controller } of this.#pending.values()) {
+      controller.abort(this.#closeReason);
+    }
+    this.#pending.clear();
     for (const pipe of this.#pipes) {
-      pipe.abort(new DOMException("The file reader was closed", "AbortError"));
+      pipe.abort(this.#closeReason);
     }
     try {
       this.#raw.close();
@@ -195,14 +278,14 @@ export class PublicFileReader {
   }
 
   #freeWhenIdle(): void {
-    if (this.#closed && this.#active === 0 && !this.#freed) {
+    if (this.#closeReason && this.#active === 0 && !this.#freed) {
       this.#freed = true;
       this.#raw.free();
     }
   }
 
   #assertOpen(): void {
-    if (this.#closed) {
+    if (this.#closeReason) {
       throw new AutonomiError("CLIENT_CLOSED", "Public file reader is closed");
     }
   }
