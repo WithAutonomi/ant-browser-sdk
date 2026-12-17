@@ -312,8 +312,38 @@ describe("playback priming", () => {
     expect(readRange).not.toHaveBeenCalled();
   });
 
+  it.each([768 * 1024, SDK_LIMITS.mediaPrimeHeadBytes])("probes the last byte once when a %i-byte file returns a short header", async (size) => {
+    const { reader, readRange } = readerOf(size);
+    const media = vi.spyOn(reader, "readMediaBlock").mockResolvedValue(new Uint8Array(Math.floor(size / 3)));
+    const metadata = vi.spyOn(reader, "readMetadataBlock").mockResolvedValue(Uint8Array.of(0));
+    await reader.primePlayback();
+    expect(media.mock.calls.map(call => call.slice(0, 2))).toEqual([[0, size]]);
+    expect(metadata.mock.calls.map(call => call.slice(0, 2))).toEqual([[size - 1, 1]]);
+    expect(readRange).not.toHaveBeenCalled();
+    reader.close();
+  });
+
+  it("cancels the final probe after a short header", async () => {
+    const controller = new AbortController();
+    const readMetadataBlock = vi.fn(async (_start: number, _limit: number, signal?: AbortSignal) => {
+      queueMicrotask(() => controller.abort("seek"));
+      return new Promise<Uint8Array>((_, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    });
+    const reader = createPublicFileReader({
+      name: "clip.webm", contentType: "video/webm", size: 12,
+      readMediaBlock: async () => new Uint8Array(4), readMetadataBlock,
+      readRange: vi.fn(), pipeTo: vi.fn(), close: vi.fn(), free: vi.fn(),
+    }, "");
+    await expect(reader.primePlayback({ signal: controller.signal })).rejects.toBe("seek");
+    expect(readMetadataBlock).toHaveBeenCalledOnce();
+    expect(readMetadataBlock.mock.calls[0]![2]?.aborted).toBe(true);
+    reader.close();
+  });
+
   it("reads a small file once and never overlaps head and tail", async () => {
-    const { reader, readRange } = readerOf(4_000);
+    const { reader, readRange } = readerOf(4_000, vi.fn(async () => new Uint8Array(4_000)));
     await primePlayback(reader);
     expect(readRange.mock.calls.map(call => call.slice(0, 2))).toEqual([[0, 4_000]]);
     const middle = readerOf(SDK_LIMITS.mediaPrimeHeadBytes + 10);
@@ -339,8 +369,8 @@ describe("playback priming", () => {
 });
 
 describe("MP4 metadata hints", () => {
-  it.each(["normal", "extended", "front", "invalid", "fragmented"])("bounds %s box offsets", async (kind) => {
-    const offset = kind === "extended" ? 5 * 2 ** 30 : 4 * 2 ** 20;
+  it.each(["normal", "extended", "small", "front", "invalid", "fragmented"])("bounds %s box offsets", async (kind) => {
+    const offset = kind === "extended" ? 5 * 2 ** 30 : kind === "small" ? 256 * 1024 : 4 * 2 ** 20;
     const size = offset + 512 * 1024;
     const bytes = new Uint8Array(64);
     const view = new DataView(bytes.buffer);
@@ -361,8 +391,8 @@ describe("MP4 metadata hints", () => {
     expect(raw.readMediaBlock).toHaveBeenCalledTimes(1);
     expect(raw.readRange).not.toHaveBeenCalled();
     const tail = SDK_LIMITS.mediaPrimeTailBytes;
-    const probes = [[size - tail, tail]];
-    if (kind === "normal" || kind === "extended") probes.push([offset, 1]);
+    const probes = kind === "small" ? [[size - 1, 1]] : [[size - tail, tail]];
+    if (kind === "normal" || kind === "extended" || kind === "small") probes.push([offset, 1]);
     expect(raw.readMetadataBlock.mock.calls.map(call => call.slice(0, 2))).toEqual(probes);
     reader.close();
   });

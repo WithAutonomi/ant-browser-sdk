@@ -60,18 +60,24 @@ export async function primePlayback(reader: PublicFileReader, options: ReadOptio
   const head = Math.min(reader.size, SDK_LIMITS.mediaPrimeHeadBytes);
   if (!head) return;
   const tailStart = Math.max(head, reader.size - SDK_LIMITS.mediaPrimeTailBytes);
+  const probeLastRecord = async (bytes: Uint8Array, requested: number) => {
+    if (bytes.byteLength > 0 && bytes.byteLength < requested) {
+      await reader.readMetadataBlock(reader.size - 1, 1, options);
+    }
+  };
   const reads = [reader.readMediaBlock(0, head, options).then(async (bytes) => {
+    // A small file has no separate tail read. Its header can still stop
+    // at a record boundary before the end of the file.
+    const last = head === reader.size ? probeLastRecord(bytes, head) : undefined;
     const candidate = indexCandidate(bytes, reader.size, tailStart);
     // A long trailing moov can start before the last 64 KiB. One bounded
     // probe reaches its first record, even on a file larger than 4 GiB.
-    if (candidate !== undefined) await reader.readMetadataBlock(candidate, 1, options);
+    const index = candidate !== undefined ? reader.readMetadataBlock(candidate, 1, options) : undefined;
+    await Promise.allSettled([last, index]);
   })];
   if (tailStart < reader.size) {
-    reads.push(reader.readMetadataBlock(tailStart, reader.size - tailStart, options).then(async (bytes) => {
-      if (bytes.byteLength > 0 && tailStart + bytes.byteLength < reader.size) {
-        await reader.readMetadataBlock(reader.size - 1, 1, options);
-      }
-    }));
+    const tail = reader.size - tailStart;
+    reads.push(reader.readMetadataBlock(tailStart, tail, options).then(bytes => probeLastRecord(bytes, tail)));
   }
   await Promise.allSettled(reads);
 }
