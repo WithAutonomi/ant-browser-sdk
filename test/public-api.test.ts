@@ -2,13 +2,18 @@ import { expectTypeOf, it } from "vitest";
 // Exercise the published declarations rather than the source-only internal factory.
 import type {
   AutonomiClient, PublicFileReader, NetworkConnectionOptions, NetworkDefaults, getNetworkDefaults,
-  PrivateDownloadResult, PrivateFile, PrivateFileReference, PublicFile, UploadResult, DownloadResult,
+  PrivateDownloadResult, PrivateFile, PrivateFileReference, PublicFile, UploadBatchResult, UploadResult, DownloadResult,
   PipeOptions, PipeResult,
 } from "@withautonomi/ant-browser-sdk";
 
 it("types private uploads and reads by the DataMap their holder keeps", () => {
   const uploadPublic = (client: AutonomiClient, bytes: Uint8Array) => client.upload(bytes);
   const uploadPrivate = (client: AutonomiClient, bytes: Uint8Array) => client.upload(bytes, { visibility: "private" });
+  const uploadBatch = (client: AutonomiClient, files: readonly File[]) => client.uploadBatch(files);
+  const privateBatch = (client: AutonomiClient, files: Blob[]) => client.uploadBatch(files, { visibility: "private" });
+  expectTypeOf<Awaited<ReturnType<typeof uploadBatch>>>().toEqualTypeOf<UploadBatchResult>();
+  expectTypeOf<Awaited<ReturnType<typeof privateBatch>>>().toEqualTypeOf<UploadBatchResult<PrivateFile>>();
+  expectTypeOf<Awaited<ReturnType<AutonomiClient["resumeUploadBatch"]>>["files"]>().toEqualTypeOf<readonly (PublicFile | PrivateFile)[]>();
   const downloadPrivate = (client: AutonomiClient, file: PrivateFile) => client.download(file);
   const downloadDataMap = (client: AutonomiClient, dataMap: Uint8Array) => client.download({ dataMap });
   expectTypeOf<Awaited<ReturnType<typeof downloadDataMap>>>().toEqualTypeOf<PrivateDownloadResult>();

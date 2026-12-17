@@ -10,6 +10,8 @@ export const SDK_LIMITS = Object.freeze({
   /** Upload limit, retained for compatibility. Streaming downloads have no fixed size cap. */
   maxFileBytes: MAX_UPLOAD_BYTES,
   maxUploadBytes: MAX_UPLOAD_BYTES,
+  /** The WASM uploadRecords input limit, before deduplication. */
+  maxUploadBatchRecords: 4096,
   maxRangeBytes: 4 * 1024 * 1024,
   defaultStreamChunkBytes: 1024 * 1024,
   downloadConcurrency: Object.freeze({ min: 1, max: 256, default: "auto" as const }),

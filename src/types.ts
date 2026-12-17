@@ -307,6 +307,9 @@ export interface UploadOptions extends OperationOptions {
   payment?: PaymentProvider;
 }
 
+/** A batch shares visibility, a payment plan and a checkpoint across all inputs. */
+export type UploadBatchOptions = Omit<UploadOptions, "name" | "contentType">;
+
 export interface ResumeUploadOptions extends OperationOptions {
   /** Replace the persistence callback for subsequent Rust checkpoints. */
   onCheckpoint?: (checkpoint: string) => void | Promise<void>;
@@ -324,6 +327,8 @@ export interface UploadPayment {
 
 /** Page-owned retry state. It survives client.close(), but not a page reload. */
 export interface UploadRecovery {
+  /** Present for an uploadBatch call. Use resumeUploadBatch for these recoveries. */
+  readonly fileCount?: number;
   /** The initial upload's progress operationId. Resumed attempts receive new IDs. */
   readonly id: string;
   readonly name: string;
@@ -352,6 +357,11 @@ export interface UploadResult<F extends PublicFile | PrivateFile = PublicFile> {
   records: number;
   /** Mode the native coordinator used, like native `payment_mode_used`: `merkle` once any record was paid through a Merkle batch. */
   paymentMode: "single" | "merkle";
+}
+
+/** Payment history covers the whole batch. Files follow the order of the inputs. */
+export interface UploadBatchResult<F extends PublicFile | PrivateFile = PublicFile> extends Omit<UploadResult<F>, "file"> {
+  readonly files: readonly F[];
 }
 
 export interface DownloadOptions extends OperationOptions {
