@@ -252,7 +252,10 @@ export type WasmSource =
   | WebAssembly.Module;
 
 export interface ClientOptions {
-  /** Increase WebRTC pool and active playback dial limits on this client only. */
+  /**
+   * Defaults to "standard". "expanded" raises the WebRTC pool and playback
+   * dial ceilings for this client. Higher limits can increase contention.
+   */
   playbackConnections?: "standard" | "expanded";
   payment?: PaymentProvider;
   /** Reject authenticated metadata unless its chain and both contracts match this identity. */
@@ -307,7 +310,11 @@ export interface UploadOptions extends OperationOptions {
   payment?: PaymentProvider;
 }
 
-/** A batch shares visibility, a payment plan and a checkpoint across all inputs. */
+/**
+ * A batch shares visibility, a payment plan and one checkpoint across all inputs.
+ * Use File inputs to specify names. To replay a checkpoint after a page reload,
+ * supply the same ordered inputs, network, visibility and payment mode.
+ */
 export type UploadBatchOptions = Omit<UploadOptions, "name" | "contentType">;
 
 export interface ResumeUploadOptions extends OperationOptions {
@@ -361,6 +368,7 @@ export interface UploadResult<F extends PublicFile | PrivateFile = PublicFile> {
 
 /** Payment history covers the whole batch. Files follow the order of the inputs. */
 export interface UploadBatchResult<F extends PublicFile | PrivateFile = PublicFile> extends Omit<UploadResult<F>, "file"> {
+  /** One descriptor per input in its original position, even for duplicates. */
   readonly files: readonly F[];
 }
 
@@ -457,9 +465,9 @@ export interface MediaOptions extends OperationOptions {
   /** Defaults to `/`; change only when both the page and stream URL share a narrower scope. */
   scope?: string;
   /**
-   * Read the start and the end of the file as soon as the media source exists,
-   * so a player's first requests are served from the reader's cache. Defaults
-   * to true for audio and video content types and common media extensions.
+   * Start best-effort header and index probes when the reader opens.
+   * Automatic for audio and video MIME types and common media extensions.
+   * Set false to skip the probes or true to force them for other files.
    */
   primePlayback?: boolean;
 }

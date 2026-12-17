@@ -296,8 +296,11 @@ export class AutonomiClient {
   }
 
   /**
-   * Stage several files for a shared payment plan. All records must fit in browser
-   * storage together. Rust may split the payment or fall back to per-record quotes.
+   * Stage a nonempty array of files for a shared payment plan. All encrypted
+   * records must fit in IndexedDB and within SDK_LIMITS.maxUploadBatchRecords
+   * before deduplication. Use upload() for a file that needs multiple windows.
+   * In auto mode, transient Merkle preparation failures can lead to additional
+   * wallet confirmations for per-record quotes. Keep private DataMaps safe.
    */
   uploadBatch(inputs: readonly (Blob | Uint8Array)[], options?: UploadBatchOptions & { visibility?: "public" }): Promise<UploadBatchResult>;
   uploadBatch(inputs: readonly (Blob | Uint8Array)[], options: UploadBatchOptions & { visibility: "private" }): Promise<UploadBatchResult<PrivateFile>>;
@@ -418,7 +421,11 @@ export class AutonomiClient {
     return this.#resumeUpload(recovery, options, false);
   }
 
-  /** Resume a retained batch. Supply a payment provider to authorize any new payment. */
+  /**
+   * Resume a retained batch identified by recovery.fileCount. Pending payments
+   * are reconciled first. Omit payment to reuse confirmed payments only.
+   * Pass a provider here to explicitly authorize new payments.
+   */
   resumeUploadBatch(recovery: UploadRecovery, options?: ResumeUploadOptions): Promise<UploadBatchResult<PublicFile | PrivateFile>>;
   resumeUploadBatch(recovery: UploadRecovery, options: ResumeUploadOptions = {}): Promise<AnyUploadResult> {
     return this.#resumeUpload(recovery, options, true);
